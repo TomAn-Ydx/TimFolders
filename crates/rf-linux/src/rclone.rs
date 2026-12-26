@@ -403,6 +403,423 @@ pub fn install_package(output: &(dyn Fn(String) + Send + Sync)) -> Result<()> {
     Ok(())
 }
 
+// ------------------------------------------------------------- remote control
+//
+// Setting an account up is the one thing the one-shot commands can't do: rclone's config
+// wizard is a conversation (host, user, password — then the provider's sign-in, which
+// runs a browser and waits). `rclone rcd` puts that conversation on a local HTTP port:
+// `config/create` sends the first move, its job comes back with `State` plus a question,
+// and `config/update` answers. The answers — passwords included — travel in JSON bodies:
+// never in argv, where a `ps` could read them. The daemon listens on loopback only, for
+// as long as the wizard lives ([`Daemon`]'s Drop shuts it down), and its replies carry
+// live tokens, so they are never logged either.
+
+use std::collections::VecDeque;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::Instant;
+
+/// What rclone says while the wizard runs, newest last. The sign-in URL for the browser
+/// flow only ever appears in its log, so the drain thread keeps the last few hundred
+/// lines around for [`auth_url`] — and nothing else reads them.
+static RC_LOGS: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
+
+fn note_log(line: &str) {
+    let logs = RC_LOGS.get_or_init(|| Mutex::new(VecDeque::new()));
+    if let Ok(mut logs) = logs.lock() {
+        logs.push_back(line.to_string());
+        while logs.len() > 400 {
+            logs.pop_front();
+        }
+    }
+}
+
+/// Forget what rclone said (each wizard starts clean, so an old sign-in link is never
+/// offered twice).
+pub fn clear_logs() {
+    if let Some(logs) = RC_LOGS.get() {
+        if let Ok(mut logs) = logs.lock() {
+            logs.clear();
+        }
+    }
+}
+
+/// The sign-in link from rclone's log while a browser sign-in is pending
+/// ("... go to the following link: <url>"). Pure; unit-tested.
+fn auth_url(lines: &[String]) -> Option<String> {
+    for line in lines.iter().rev() {
+        if let Some(rest) = line.split_once("link: ").map(|(_, r)| r) {
+            let url = rest.split_whitespace().next().unwrap_or_default();
+            if url.starts_with("http://") || url.starts_with("https://") {
+                return Some(url.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// The pending sign-in link to show next to the "waiting for browser" status, if
+/// rclone has printed one.
+pub fn auth_url_now() -> Option<String> {
+    let logs = RC_LOGS.get()?;
+    auth_url(&logs.lock().ok()?.iter().cloned().collect::<Vec<_>>())
+}
+
+/// A short-lived `rclone rcd`.
+pub struct Daemon {
+    child: std::process::Child,
+    port: u16,
+}
+
+/// The port out of rcd's startup line ("... NOTICE: Serving remote control on
+/// http://127.0.0.1:37113/"). Pure; unit-tested.
+fn notice_port(line: &str) -> Option<u16> {
+    let notice = line.trim_end().split_once("NOTICE")?.1.trim_start().strip_prefix(':')?;
+    let address = notice.trim_start().strip_prefix("Serving remote control on ")?;
+    let address = address.strip_prefix('[').and_then(|a| a.strip_suffix(']')).unwrap_or(address);
+    let digits = address.strip_suffix('/').unwrap_or(address).strip_prefix("http://127.0.0.1:")?;
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| digits.parse().ok())?
+        .filter(|p| *p != 0)
+}
+
+/// Starts `rclone rcd` on a loopback port of its choosing and waits for it to say which.
+/// Loopback without a password is the same deal as rclone's own `serve rc --rc-no-auth`:
+/// only other processes on this machine could talk to it, and only while the wizard is
+/// open. Blocks for the moment the port takes — worker threads.
+pub fn start_daemon(bin: &Path) -> Result<Daemon> {
+    let mut c = sandbox::tool(bin, &[]);
+    c.args([
+        "rcd",
+        "--rc-addr",
+        "127.0.0.1:0",
+        "--rc-no-auth",
+        // INFO, not NOTICE: the browser sign-in link rclone prints is INFO level
+        "--log-level",
+        "INFO",
+        // rclone must not try to ask anything of the terminal behind it: questions come
+        // back as jobs for the dialog to ask
+        "--ask-password=false",
+    ]);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = c.spawn().context("couldn't start rclone's setup server")?;
+    let err = child.stderr.take().ok_or_else(|| anyhow!("no output from rclone's setup server"))?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("rclone-rcd".into())
+        .spawn(move || {
+            let mut reader = std::io::BufReader::new(err);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => return,
+                    Ok(_) => {
+                        if let Some(port) = notice_port(&line) {
+                            let _ = tx.send(port);
+                            break;
+                        }
+                    }
+                }
+            }
+            // a full stderr pipe would stall rclone: keep draining what it says after,
+            // into the ring [`auth_url_now`] reads
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => return,
+                    Ok(_) => note_log(line.trim_end()),
+                }
+            }
+        })
+        .context("no thread for rclone's setup server")?;
+    let port = rx
+        .recv_timeout(Duration::from_secs(15))
+        .context("rclone's setup server didn't start")?;
+    Ok(Daemon { child, port })
+}
+
+impl Daemon {
+    /// The port to make calls on: workers get this rather than the daemon itself, whose
+    /// child handle is not something to move between threads.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Everything rclone knows about its backends: feeds [`provider_list`].
+    pub fn providers(&self) -> Result<serde_json::Value> {
+        rc(self.port, "config/providers", &serde_json::json!({}))
+    }
+}
+
+/// One remote-control call: JSON out, JSON back. Replies hold live tokens — never log
+/// them, nor anything derived. Blocks; worker threads.
+pub fn rc(port: u16, method: &str, body: &serde_json::Value) -> Result<serde_json::Value> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        // RC errors come back as JSON bodies under their status code — read those
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_global(Some(Duration::from_secs(20)))
+        .build()
+        .into();
+    let url = format!("http://127.0.0.1:{}/{method}", port);
+    let res = agent
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .send(body.to_string())
+        .context("rclone's setup server didn't answer")?;
+    let code = res.status().as_u16();
+    let mut text = String::new();
+    res.into_body()
+        .as_reader()
+        .read_to_string(&mut text)
+        .context("rclone's setup server cut its answer short")?;
+    let v: serde_json::Value = serde_json::from_str(&text)
+        .with_context(|| format!("rclone's setup server answered in words, not JSON ({code})"))?;
+    if code != 200 {
+        let msg = v.get("error").and_then(|e| e.as_str()).unwrap_or("rclone's setup server refused the call");
+        bail!("{msg}");
+    }
+    Ok(v)
+}
+
+/// Runs a method whose work happens in a job: it is sent `_async`, followed to its end,
+/// and the job's output comes back. `cancel` stops it early (`Ok(None)`) — including
+/// rclone's half-done sign-in listener; `on_tick` runs between polls so a dialog can
+/// say "still waiting" (and pick up the sign-in link once rclone prints it). A browser
+/// sign-in can take minutes, hence the long leash. Blocks; worker threads.
+pub fn rc_job(
+    port: u16,
+    method: &str,
+    body: &serde_json::Value,
+    cancel: &AtomicBool,
+    on_tick: &dyn Fn(),
+) -> Result<Option<serde_json::Value>> {
+    let mut body = body.clone();
+    body["_async"] = serde_json::json!(true);
+    let started = rc(port, method, &body)?;
+    let id = started
+        .get("jobid")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| anyhow!("rclone's setup server didn't start its job"))?;
+    let until = Instant::now() + Duration::from_secs(600);
+    let mut misses = 0;
+    loop {
+        on_tick();
+        if cancel.load(Ordering::Relaxed) {
+            stop_job(port, id);
+            return Ok(None);
+        }
+        if Instant::now() > until {
+            stop_job(port, id);
+            bail!("timed out waiting for rclone");
+        }
+        match rc(port, "job/status", &serde_json::json!({ "jobid": id })) {
+            Ok(st) => {
+                misses = 0;
+                // rclone ends a finished job with an empty `error` — that means none
+                if let Some(err) = st.get("error").filter(|e| !e.is_null() && e.as_str() != Some("")) {
+                    let msg = err
+                        .get("error")
+                        .and_then(|m| m.as_str())
+                        .or_else(|| err.as_str())
+                        .unwrap_or("rclone's setup step failed");
+                    bail!("{msg}");
+                }
+                if st.get("finished").and_then(|f| f.as_bool()) == Some(true) {
+                    return Ok(Some(st.get("output").cloned().unwrap_or_else(|| serde_json::json!({}))));
+                }
+            }
+            Err(_) => {
+                misses += 1;
+                if misses >= 3 {
+                    bail!("lost touch with rclone's setup server");
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+}
+
+/// Stops a running job, and rclone's sign-in listener too — a browser flow given up on
+/// keeps its callback port open until that goes.
+fn stop_job(port: u16, id: u64) {
+    let _ = rc(port, "job/stop", &serde_json::json!({ "jobid": id }));
+    let _ = rc(port, "config/oauthstop", &serde_json::json!({}));
+}
+
+/// Forgets an account: a wizard stopped or failed halfway leaves a half-written one
+/// behind (`config/create` writes the section as it goes). The error not mattering is
+/// the point — the remote may well not exist.
+pub fn rc_delete(port: u16, name: &str) {
+    let _ = rc(port, "config/delete", &serde_json::json!({ "name": name }));
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// A backend rclone can set an account up for ("drive", "ftp", …).
+#[derive(Clone)]
+pub struct Provider {
+    pub name: String,
+    pub description: String,
+}
+
+/// The backends out of `config/providers` (pure; unit-tested): hidden and malformed
+/// entries are dropped, rclone's own order kept.
+pub fn provider_list(reply: &serde_json::Value) -> Vec<Provider> {
+    let mut out = Vec::new();
+    for p in reply.get("providers").and_then(|p| p.as_array()).into_iter().flatten() {
+        let Some(name) = p.get("Name").and_then(|n| n.as_str()) else { continue };
+        if name.is_empty()
+            || name.contains(':')
+            || name.chars().any(char::is_control)
+            || p.get("Hide").and_then(|h| h.as_bool()) == Some(true)
+            || out.iter().any(|q: &Provider| q.name == name)
+        {
+            continue;
+        }
+        let description = p.get("Description").and_then(|d| d.as_str()).filter(|d| !d.is_empty()).unwrap_or(name);
+        out.push(Provider { name: name.to_string(), description: description.to_string() });
+    }
+    out
+}
+
+/// One question of the setup form: what to ask, and with which widget.
+/// The pick-list of an option (`Examples` in rclone's JSON). Pure.
+fn examples(o: &serde_json::Value) -> Vec<(String, String)> {
+    o.get("Examples")
+        .and_then(|e| e.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let v = scalar(e.get("Value"))?;
+            Some((v, e.get("Help").and_then(|h| h.as_str()).unwrap_or_default().to_string()))
+        })
+        .collect()
+}
+
+/// A value rclone stores as a scalar turned into the text a form field shows. Pure.
+fn scalar(v: Option<&serde_json::Value>) -> Option<String> {
+    match v? {
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::String(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// Whether a field deserves a hidden input: rclone's own flag, or a name that says it.
+/// (`Sensitive` isn't used for this — it flags hosts too, and typing a host should
+/// stay readable.) Pure; unit-tested.
+fn looks_secret(name: &str, is_password: bool) -> bool {
+    is_password
+        || ["secret", "password", "pass", "token", "key", "credential"]
+            .iter()
+            .any(|k| name.contains(k))
+}
+
+/// A question from rclone's own setup wizard, mid-create: what it asks, and the answer
+/// shape it will accept.
+#[derive(Debug, Clone)]
+pub struct Question {
+    pub name: String,
+    pub help: String,
+    pub choices: Vec<(String, String)>,
+    pub default: String,
+    pub required: bool,
+    /// Only one of the choices may be answered with.
+    pub exclusive: bool,
+    pub secret: bool,
+    /// What rclone disliked about the previous answer, when this question came back
+    /// for a second go.
+    pub error: Option<String>,
+}
+
+impl Question {
+    /// Whether rclone would take `answer`. Pure; unit-tested.
+    pub fn valid(&self, answer: &str) -> bool {
+        if answer.is_empty() {
+            return !self.required && !(self.exclusive && !self.default.is_empty());
+        }
+        !self.exclusive || self.choices.is_empty() || self.choices.iter().any(|(v, _)| v == answer)
+    }
+}
+
+/// The wizard's next move from a finished create/update output (pure; unit-tested):
+/// `None` = the account is set up, else the opaque state to continue with and the
+/// question to ask.
+pub fn next_question(output: &serde_json::Value) -> Result<Option<(String, Question)>> {
+    let state = output.get("State").and_then(|s| s.as_str()).unwrap_or_default();
+    let error = output
+        .get("Error")
+        .and_then(|e| e.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    if state.is_empty() {
+        if error.is_some() || output.get("Option").is_some_and(|o| !o.is_null()) {
+            bail!("unexpected reply from rclone's setup wizard");
+        }
+        return Ok(None);
+    }
+    let opt = output
+        .get("Option")
+        .filter(|o| !o.is_null())
+        .ok_or_else(|| anyhow!("unexpected reply from rclone's setup wizard"))?;
+    let name = opt
+        .get("Name")
+        .and_then(|n| n.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow!("rclone's setup wizard asked a question without a name"))?;
+    let is_bool = opt.get("Type").and_then(|t| t.as_str()) == Some("bool");
+    let mut choices = examples(opt);
+    // yes/no questions arrive with examples normally; should one come without, a free
+    // answer would be invalid, so offer the two words rclone accepts
+    if is_bool && choices.is_empty() {
+        choices = vec![("true".into(), "Yes".into()), ("false".into(), "No".into())];
+    }
+    Ok(Some((
+        state.to_string(),
+        Question {
+            name: name.to_string(),
+            help: opt.get("Help").and_then(|h| h.as_str()).unwrap_or_default().to_string(),
+            secret: looks_secret(name, opt.get("IsPassword").and_then(|p| p.as_bool()) == Some(true)),
+            choices,
+            default: scalar(opt.get("Default")).or_else(|| scalar(opt.get("DefaultStr"))).unwrap_or_default(),
+            required: opt.get("Required").and_then(|r| r.as_bool()) == Some(true),
+            exclusive: opt.get("Exclusive").and_then(|e| e.as_bool()) == Some(true) || is_bool,
+            error,
+        },
+    )))
+}
+
+/// The body of a wizard round: with no answer it starts the create, with one it
+/// continues under that state. `all` asks the backend's own options too (every common
+/// one, like rclone's terminal wizard; advanced is declined in the loop), and
+/// `nonInteractive` must be on every call — it is what makes rclone return questions
+/// and state instead of writing the config and finishing.
+pub fn setup_body(name: &str, backend: &str, params: &serde_json::Value, answer: Option<(&str, &str)>) -> serde_json::Value {
+    let mut opt = serde_json::json!({ "all": true, "obscure": true, "nonInteractive": true });
+    if let Some((state, result)) = answer {
+        opt["continue"] = serde_json::json!(true);
+        opt["state"] = serde_json::json!(state);
+        opt["result"] = serde_json::json!(result);
+    }
+    let mut body = serde_json::json!({ "name": name, "parameters": params, "opt": opt });
+    if answer.is_none() {
+        body["type"] = serde_json::json!(backend);
+    }
+    body
+}
+
 /// Reads `src` line by line, handing every non-blank line to `output` until it ends.
 fn drain_lines<R: std::io::Read>(src: R, output: &dyn Fn(String)) {
     let mut rd = std::io::BufReader::new(src);
@@ -479,5 +896,120 @@ mod tests {
         assert!(package_install_command("ID=fedora\n").unwrap().starts_with("dnf"));
         assert!(package_install_command("ID=opensuse-tumbleweed\nID_LIKE=suse").unwrap().starts_with("zypper"));
         assert_eq!(package_install_command("ID=wasmos"), None);
+    }
+
+    #[test]
+    fn rc_port_from_startup_lines() {
+        assert_eq!(notice_port("2026/12/26 NOTICE: Serving remote control on http://127.0.0.1:37113/"), Some(37113));
+        assert_eq!(notice_port("NOTICE: Serving remote control on http://127.0.0.1:80"), Some(80));
+        // the port is random: anything else (or zero) is not it
+        assert_eq!(notice_port("NOTICE: Config file is not found"), None);
+        assert_eq!(notice_port("Serving remote control on http://example.com:37113/"), None);
+        assert_eq!(notice_port("NOTICE: Serving remote control on http://127.0.0.1:0/"), None);
+    }
+
+    #[test]
+    fn secrets_by_rclone_or_by_name() {
+        assert!(looks_secret("pass", true));
+        assert!(looks_secret("client_secret", false));
+        assert!(looks_secret("bearer_token", false));
+        // a host reads fine while typing, however rclone flags it
+        assert!(!looks_secret("host", false));
+        assert!(!looks_secret("url", false));
+    }
+
+    #[test]
+    fn provider_list_drops_hidden_and_broken() {
+        let reply = serde_json::json!({"providers": [
+            {"Name": "ftp", "Description": "FTP"},
+            {"Name": "tardigrade", "Description": "Hidden", "Hide": true},
+            {"Name": "", "Description": "no name"},
+            {"Name": "ftp", "Description": "dupe"},
+            {"Name": "s3", "Description": "Amazon S3"}
+        ]});
+        let list = provider_list(&reply);
+        assert_eq!(list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["ftp", "s3"]);
+        assert_eq!(list[1].description, "Amazon S3");
+    }
+
+    #[test]
+    fn wizard_moves_from_outputs() {
+        // done: no state, no question
+        let done = serde_json::json!({"State": "", "Option": null});
+        assert!(next_question(&done).unwrap().is_none());
+        // a question, with examples and a secret name
+        let q = serde_json::json!({"State": "abc=", "Option": {
+            "Name": "vendor", "Help": "WebDAV service", "Type": "string", "Required": true, "Exclusive": true,
+            "Examples": [{"Value": "nextcloud", "Help": "Nextcloud"}, {"Value": "owncloud"}]
+        }});
+        let (state, question) = next_question(&q).unwrap().unwrap();
+        assert_eq!(state, "abc=");
+        assert_eq!((question.name.as_str(), question.default.as_str()), ("vendor", ""));
+        assert_eq!(question.choices[0], ("nextcloud".to_string(), "Nextcloud".to_string()));
+        assert!(question.exclusive && question.required && !question.secret);
+        // a rejected answer comes back flagged, with rclone's reason
+        let retry = serde_json::json!({"State": "x", "Error": "not a number", "Option": {"Name": "port", "Type": "int"}});
+        let (_, question) = next_question(&retry).unwrap().unwrap();
+        assert_eq!(question.error.as_deref(), Some("not a number"));
+        // garbled output is an error, not a silent done
+        assert!(next_question(&serde_json::json!({"State": "", "Option": {"Name": "x"}})).is_err());
+    }
+
+    #[test]
+    fn answers_validate_by_shape() {
+        let mut q = Question {
+            name: "host".into(),
+            help: String::new(),
+            choices: Vec::new(),
+            default: String::new(),
+            required: true,
+            exclusive: false,
+            secret: false,
+            error: None,
+        };
+        assert!(!q.valid(""));
+        assert!(q.valid("ftp.example.com"));
+        q.required = false;
+        q.exclusive = true;
+        q.default = "nextcloud".into();
+        q.choices = vec![("nextcloud".into(), String::new())];
+        // an exclusive question with a default must be answered with a listed choice
+        assert!(!q.valid(""));
+        assert!(!q.valid("owncloud"));
+        assert!(q.valid("nextcloud"));
+    }
+
+    #[test]
+    fn bodies_start_and_continue() {
+        let start = setup_body("work", "ftp", &serde_json::json!({"host": "h"}), None);
+        assert_eq!(start["type"], "ftp");
+        assert_eq!((start["opt"]["all"].as_bool(), start["opt"]["nonInteractive"].as_bool()), (Some(true), Some(true)));
+        assert!(start["opt"].get("state").is_none());
+        let next = setup_body("work", "ftp", &serde_json::json!({"host": "h"}), Some(("st", "tim")));
+        assert!(next.get("type").is_none());
+        assert_eq!(next["opt"]["continue"], true);
+        assert_eq!((next["opt"]["state"].as_str(), next["opt"]["result"].as_str()), (Some("st"), Some("tim")));
+        // every round needs nonInteractive, not just the first: without it rclone
+        // writes the config and answers nothing back
+        assert_eq!(next["opt"]["nonInteractive"], true);
+    }
+
+    #[test]
+    fn sign_in_link_from_log() {
+        let lines = vec![
+            "2026/12/26 NOTICE: Serving remote control on http://127.0.0.1:1/".into(),
+            "If your browser doesn't open automatically go to the following link: http://127.0.0.1:41235/auth?state=abc123".into(),
+            "Log in and authorize rclone for access".into(),
+        ];
+        assert_eq!(auth_url(&lines).as_deref(), Some("http://127.0.0.1:41235/auth?state=abc123"));
+        // the newest link wins
+        let newer = vec![
+            "please go to the following link: http://127.0.0.1:1/auth?state=old".to_string(),
+            "Please go to the following link: http://127.0.0.1:2/auth?state=new".to_string(),
+        ];
+        assert_eq!(auth_url(&newer).as_deref(), Some("http://127.0.0.1:2/auth?state=new"));
+        // nothing (yet), and junk after "link:"
+        assert_eq!(auth_url(&[]), None);
+        assert_eq!(auth_url(&["link: not-a-url".to_string()]), None);
     }
 }

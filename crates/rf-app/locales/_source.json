@@ -7657,5 +7657,150 @@
   "id": "6493eed3",
   "en": "Completed in {t}",
   "new": true
+ },
+ {
+  "id": "62340eb0",
+  "en": "rclone has no account yet. Set one up now, or run 'rclone config' in a terminal; rfiles will find it here.",
+  "new": true
+ },
+ {
+  "id": "5b8e0593",
+  "en": "Add account",
+  "new": true
+ },
+ {
+  "id": "6f5a33c6",
+  "en": "New account…",
+  "new": true
+ },
+ {
+  "id": "02c2775e",
+  "en": "Couldn't start the account setup",
+  "new": true
+ },
+ {
+  "id": "c1f2f9c9",
+  "en": "Show all…",
+  "new": true
+ },
+ {
+  "id": "39b30bc6",
+  "en": "New account",
+  "new": true
+ },
+ {
+  "id": "9769091c",
+  "en": "Which service should the account connect to?",
+  "new": true
+ },
+ {
+  "id": "35a888dc",
+  "en": "Provider",
+  "new": true
+ },
+ {
+  "id": "f4e7e99a",
+  "en": "Type the provider's name:",
+  "new": true
+ },
+ {
+  "id": "cc17932e",
+  "en": "rclone has no provider with that name",
+  "new": true
+ },
+ {
+  "id": "641ace7e",
+  "en": "All providers",
+  "new": true
+ },
+ {
+  "id": "f7d260be",
+  "en": "for example b2",
+  "new": true
+ },
+ {
+  "id": "09cc7e8f",
+  "en": "A name without spaces; rclone must not have an account with it yet.",
+  "new": true
+ },
+ {
+  "id": "77df43e6",
+  "en": "Letters, numbers, dashes and underscores only",
+  "new": true
+ },
+ {
+  "id": "394f6ea6",
+  "en": "rclone already has an account with that name",
+  "new": true
+ },
+ {
+  "id": "4fb2da01",
+  "en": "Setting up {name}",
+  "new": true
+ },
+ {
+  "id": "6c6a9a62",
+  "en": "Waiting for rclone…",
+  "new": true
+ },
+ {
+  "id": "1eb443ae",
+  "en": "Account setup failed",
+  "new": true
+ },
+ {
+  "id": "be98d55f",
+  "en": "Stopping…",
+  "new": true
+ },
+ {
+  "id": "e219a7b0",
+  "en": "Open in browser",
+  "new": true
+ },
+ {
+  "id": "93ffdb46",
+  "en": "rclone didn't accept that answer: {e}",
+  "new": true
+ },
+ {
+  "id": "908ac379",
+  "en": "Set up {name}",
+  "new": true
+ },
+ {
+  "id": "c43677ce",
+  "en": "Enter an answer",
+  "new": true
+ },
+ {
+  "id": "346e3208",
+  "en": "Choose one of the listed answers",
+  "new": true
+ },
+ {
+  "id": "ef348bd4",
+  "en": "One of these, or empty for the default:",
+  "new": true
+ },
+ {
+  "id": "49c5d8f9",
+  "en": "optional",
+  "new": true
+ },
+ {
+  "id": "17060a6b",
+  "en": "{name} is ready",
+  "new": true
+ },
+ {
+  "id": "4ae19dfd",
+  "en": "Add a folder",
+  "new": true
+ },
+ {
+  "id": "8f5f48a3",
+  "en": "The account is saved in rclone's configuration and stays after rfiles closes.",
+  "new": true
  }
 ]

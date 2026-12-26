@@ -485,11 +485,17 @@ pub fn add_dialog(window: &mut Window, cx: &mut App) {
             Ok(rs) if rs.is_empty() => prompt::show(
                 t!("No accounts yet"),
                 Some(
-                    t!("rclone has no account yet. Add one with 'rclone config' in a terminal; rfiles will find it here.")
+                    t!("rclone has no account yet. Set one up now, or run 'rclone config' in a terminal; rfiles will find it here.")
                         .to_string(),
                 ),
                 None,
-                vec![close()],
+                vec![
+                    prompt::Button::new(t!("Add account"), Kind::Primary, |_v, window, cx| {
+                        window.defer(cx, |window, cx| add_account_dialog(window, cx));
+                        Ok(())
+                    }),
+                    close(),
+                ],
                 window,
                 cx,
             ),
@@ -525,10 +531,392 @@ fn account_step(remotes: Vec<rf_linux::rclone::Remote>, window: &mut Window, cx:
         Some(t!("Choose the account the folder lives on.").to_string()),
         None,
         choices,
-        vec![next, prompt::Button::cancel()],
+        vec![next, new_account(), prompt::Button::cancel()],
         window,
         cx,
     );
+}
+
+/// The button that opens [`add_account_dialog`]: the dialog it is pressed in closes
+/// first, the wizard then opens its own.
+fn new_account() -> prompt::Button {
+    prompt::Button::new(t!("New account…"), Kind::Normal, |_v, window, cx| {
+        window.defer(cx, |window, cx| add_account_dialog(window, cx));
+        Ok(())
+    })
+}
+
+// ---------------------------------------------------------------- account wizard
+
+/// The wizard's `rclone rcd`: rclone's own remote control, on a loopback port, living
+/// exactly as long as a wizard does — started when one opens, killed on every way out.
+/// Workers only ever use its port ([`rf_linux::rclone::rc`]); the child stays here.
+static RC: std::sync::Mutex<Option<rf_linux::rclone::Daemon>> = std::sync::Mutex::new(None);
+
+/// The cancel flag of the round currently running, so a dialog that replaced the
+/// progress one (the sign-in wait) can stop it too.
+static CANCEL: std::sync::Mutex<Option<std::sync::Arc<AtomicBool>>> = std::sync::Mutex::new(None);
+
+/// Providers worth a button before the full list, with friendly labels; rclone's own
+/// names live on in "Show all…".
+const CURATED: &[(&str, &str)] = &[
+    ("drive", "Google Drive"),
+    ("onedrive", "OneDrive"),
+    ("dropbox", "Dropbox"),
+    ("ftp", "FTP"),
+    ("sftp", "SFTP"),
+    ("webdav", "WebDAV"),
+];
+
+/// Ends the wizard and forgets whatever it wrote halfway: `config/create` saves an
+/// account as it goes, so a half-answered one would hold its name otherwise.
+fn rc_abandon(name: &str) {
+    *CANCEL.lock().unwrap() = None;
+    if let Some(d) = RC.lock().unwrap().take() {
+        rf_linux::rclone::rc_delete(d.port(), name);
+    }
+}
+
+/// Ends the wizard keeping the finished account: only the server goes.
+fn rc_stop() {
+    *CANCEL.lock().unwrap() = None;
+    drop(RC.lock().unwrap().take());
+}
+
+/// Sets up a new rclone account inside the app: a short-lived `rclone rcd` hosts
+/// rclone's own config state machine, so the app asks exactly what `rclone config`
+/// would ask and knows nothing about providers. Answers (passwords included) and the
+/// tokens that come back travel loopback-only and are never logged.
+pub fn add_account_dialog(window: &mut Window, cx: &mut App) {
+    let Some(bin) = status(cx).bin.clone() else {
+        edit(cx, |s| s.error = Some(t!("rclone isn't installed — install it on the Cloud folders page").to_string()));
+        cx.refresh_windows();
+        return;
+    };
+    let win = window.window_handle();
+    let work = cx.background_spawn(async move {
+        rf_linux::rclone::clear_logs();
+        let started = rf_linux::rclone::start_daemon(&bin)
+            .and_then(|d| d.providers().map(|r| (d, rf_linux::rclone::provider_list(&r))));
+        match started {
+            Ok((d, ps)) => {
+                // a wizard left over from an abandoned one dies here, not at shutdown
+                *RC.lock().unwrap() = Some(d);
+                Ok(ps)
+            }
+            Err(e) => Err(format!("{e:#}")),
+        }
+    });
+    cx.spawn(async move |cx| {
+        let ps = work.await;
+        let _ = win.update(cx, |_, window, cx| match ps {
+            Ok(ps) => provider_step(ps, window, cx),
+            Err(e) => prompt::show(t!("Couldn't start the account setup"), Some(e), None, vec![close()], window, cx),
+        });
+    })
+    .detach();
+}
+
+/// The wizard's first step: which service to connect. Six buttons cover the everyday
+/// ones; everything rclone speaks is behind "Show all…".
+fn provider_step(providers: Vec<rf_linux::rclone::Provider>, window: &mut Window, cx: &mut App) {
+    let all = providers.clone();
+    let mut options: Vec<SharedString> = CURATED.iter().map(|(_, l)| (*l).into()).collect();
+    options.push(t!("Show all…").into());
+    let ix = Rc::new(Cell::new(0));
+    let next = {
+        let shown = ix.clone();
+        prompt::Button::new(t!("Continue"), Kind::Primary, move |_v, window, cx| {
+            let n = shown.get();
+            if n == CURATED.len() {
+                let all = all.clone();
+                window.defer(cx, move |window, cx| all_step(all, window, cx));
+            } else {
+                let (b, l) = (CURATED[n].0.to_string(), CURATED[n].1.to_string());
+                window.defer(cx, move |window, cx| account_name_step(b, l, window, cx));
+            }
+            Ok(())
+        })
+    };
+    prompt::show_with(
+        t!("New account"),
+        Some(t!("Which service should the account connect to?").to_string()),
+        None,
+        vec![Choice { label: t!("Provider").into(), options, selected: ix, on_change: None }],
+        vec![next, wizard_cancel("")],
+        window,
+        cx,
+    );
+}
+
+/// The rest of rclone's providers, typed — a segmented control of seventy chips is
+/// not a list anyone picks from.
+fn all_step(providers: Vec<rf_linux::rclone::Provider>, window: &mut Window, cx: &mut App) {
+    let known: Vec<String> = providers.iter().map(|p| p.name.clone()).collect();
+    let msg = format!("{}\n\n{}", t!("Type the provider's name:"), known.join(", "));
+    let next = prompt::Button::new(t!("Continue"), Kind::Primary, move |value, window, cx| {
+        let n = value.unwrap_or_default().trim().to_lowercase();
+        if !known.contains(&n) {
+            return Err(t!("rclone has no provider with that name").to_string());
+        }
+        window.defer(cx, move |window, cx| account_name_step(n.clone(), n, window, cx));
+        Ok(())
+    });
+    prompt::show(
+        t!("All providers"),
+        Some(msg),
+        Some((String::new(), t!("for example b2").to_string())),
+        vec![next, wizard_cancel("")],
+        window,
+        cx,
+    );
+}
+
+/// What to call the account: rclone's own name space, taken names refused before
+/// asking rclone.
+fn account_name_step(backend: String, label: String, window: &mut Window, cx: &mut App) {
+    let Some(bin) = status(cx).bin.clone() else { return };
+    let work = cx.background_spawn(async move {
+        rf_linux::rclone::remotes(&bin).map(|rs| rs.into_iter().map(|r| r.name).collect::<Vec<_>>()).unwrap_or_default()
+    });
+    let win = window.window_handle();
+    cx.spawn(async move |cx| {
+        let taken = work.await;
+        let _ = win.update(cx, |_, window, cx| {
+            let default = unique_name(&taken, &backend);
+            let msg = format!("{}\n{}", label, t!("A name without spaces; rclone must not have an account with it yet."));
+            let next = prompt::Button::new(t!("Continue"), Kind::Primary, move |value, window, cx| {
+                let n = value.unwrap_or_default().trim().to_string();
+                if n.is_empty() {
+                    return Err(t!("Enter a name").to_string());
+                }
+                if !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                    return Err(t!("Letters, numbers, dashes and underscores only").to_string());
+                }
+                if taken.iter().any(|t| t == &n) {
+                    return Err(t!("rclone already has an account with that name").to_string());
+                }
+                let be = backend.clone();
+                window.defer(cx, move |window, cx| wizard_round(n, be, None, window, cx));
+                Ok(())
+            });
+            prompt::show(t!("New account"), Some(msg), Some((default, String::new())), vec![next, wizard_cancel("")], window, cx);
+        });
+    })
+    .detach();
+}
+
+/// What a wizard round ends with: the next question, a browser to wait for, a done
+/// account, or the end of it all.
+enum Wizard {
+    Url(String),
+    Ask(String, rf_linux::rclone::Question),
+    Done,
+    Cancelled,
+    Err(String),
+}
+
+/// One round with rclone — the create, then one call per answer. The call runs in the
+/// background behind a busy dialog whose only button stops the job; when rclone is
+/// doing a browser sign-in the link shows up mid-round ([`sign_in_step`]). An empty
+/// answer settles a question with rclone's own default.
+fn wizard_round(name: String, backend: String, answer: Option<(String, String)>, window: &mut Window, cx: &mut App) {
+    let Some(port) = RC.lock().unwrap().as_ref().map(|d| d.port()) else { return };
+    let first = answer.is_none();
+    let body = rf_linux::rclone::setup_body(&name, &backend, &serde_json::json!({}), answer.as_ref().map(|(s, r)| (s.as_str(), r.as_str())));
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    *CANCEL.lock().unwrap() = Some(cancel.clone());
+    let give_up = {
+        let cancel = cancel.clone();
+        prompt::Button::new(t!("Cancel"), Kind::Danger, move |_v, window, cx| {
+            cancel.store(true, Ordering::Relaxed);
+            stop_shown(window, cx);
+            Ok(())
+        })
+        .keep_open()
+    };
+    prompt::show(t!("Setting up {name}", name = name), None, None, vec![give_up], window, cx);
+    if let Some(d) = prompt::current(window, cx) {
+        let d = d.downgrade();
+        let _ = d.update(cx, |v, cx| {
+            v.start(&t!("Waiting for rclone…"));
+            cx.notify();
+        });
+    }
+    let (tx, mut rx) = futures::channel::mpsc::unbounded::<Wizard>();
+    let work = cx.background_spawn(async move {
+        let last = std::cell::Cell::new(None::<String>);
+        let tick = || {
+            if let Some(u) = rf_linux::rclone::auth_url_now() {
+                let seen = last.take();
+                let fresh = seen.as_deref() != Some(u.as_str());
+                last.set(Some(u.clone()));
+                if fresh {
+                    let _ = tx.unbounded_send(Wizard::Url(u));
+                }
+            }
+        };
+        let method = if first { "config/create" } else { "config/update" };
+        match rf_linux::rclone::rc_job(port, method, &body, &cancel, &tick) {
+            Ok(None) => Wizard::Cancelled,
+            Ok(Some(out)) => match rf_linux::rclone::next_question(&out) {
+                Ok(Some((state, q))) => Wizard::Ask(state, q),
+                Ok(None) => Wizard::Done,
+                Err(e) => Wizard::Err(format!("{e:#}")),
+            },
+            Err(e) => Wizard::Err(format!("{e:#}")),
+        }
+    });
+    let win = window.window_handle();
+    cx.spawn(async move |cx| {
+        while let Some(e) = rx.next().await {
+            if let Wizard::Url(u) = e {
+                let name = name.clone();
+                let _ = win.update(cx, move |_, window, cx| sign_in_step(name, u, window, cx));
+            }
+        }
+        match work.await {
+            Wizard::Url(_) => {} // only ever sent over the channel, never a round's end
+            Wizard::Ask(state, q) => {
+                let _ = win.update(cx, move |_, window, cx| question_step(name, backend, state, q, window, cx));
+            }
+            Wizard::Done => {
+                rc_stop();
+                let _ = win.update(cx, move |_, window, cx| account_done_step(name, window, cx));
+            }
+            Wizard::Cancelled => {
+                rc_abandon(&name);
+                let _ = win.update(cx, |_, window, cx| prompt::close(window, cx));
+            }
+            Wizard::Err(m) => {
+                rc_abandon(&name);
+                let _ = win.update(cx, move |_, window, cx| prompt::show(t!("Account setup failed"), Some(m), None, vec![close()], window, cx));
+            }
+        }
+    })
+    .detach();
+}
+
+/// Tells the open dialog the wizard is winding down (busy again: no Escape way out).
+fn stop_shown(window: &mut Window, cx: &mut App) {
+    if let Some(d) = prompt::current(window, cx) {
+        let d = d.downgrade();
+        let _ = d.update(cx, |v, cx| {
+            v.start(&t!("Stopping…"));
+            cx.notify();
+        });
+    }
+}
+
+/// The browser sign-in wait: rclone opened (or tried to open) the provider's page and
+/// the round won't finish until it is authorized. The link sits in the text box —
+/// copyable, for when rclone couldn't open a browser itself.
+fn sign_in_step(name: String, url: String, window: &mut Window, cx: &mut App) {
+    let shown = url.clone();
+    let open = prompt::Button::new(t!("Open in browser"), Kind::Primary, move |_v, _window, _cx| {
+        let u = shown.clone();
+        std::thread::spawn(move || {
+            let _ = rf_linux::shell::open(std::path::Path::new(&u));
+        });
+        Ok(())
+    })
+    .keep_open();
+    let cancel = prompt::Button::new(t!("Cancel"), Kind::Danger, |_v, window, cx| {
+        if let Some(c) = CANCEL.lock().unwrap().as_ref() {
+            c.store(true, Ordering::Relaxed);
+        }
+        stop_shown(window, cx);
+        Ok(())
+    })
+    .keep_open();
+    let msg = t!(
+        "Sign in with {name} in the browser window that opened, and accept the access request. Nothing opened? Copy the link below into a browser.",
+        name = name
+    )
+    .to_string();
+    prompt::show(t!("Sign in"), Some(msg), Some((url, String::new())), vec![open, cancel], window, cx);
+}
+
+/// One of rclone's own questions: its help text on top, the answer asked with the
+/// widget that fits (a segmented control for a short pick-list, a secret box for
+/// passwords, a text box otherwise), and rclone's complaint when an answer bounced.
+/// Leaving the box empty settles the question with rclone's default.
+fn question_step(name: String, backend: String, state: String, q: rf_linux::rclone::Question, window: &mut Window, cx: &mut App) {
+    // rclone's help runs long; a dialog shouldn't
+    let help: String = q.help.trim().chars().take(600).collect();
+    let msg = match &q.error {
+        Some(e) => format!("{}\n\n{}", t!("rclone didn't accept that answer: {e}", e = e), help),
+        None => help,
+    };
+    let cancel = wizard_cancel(&name);
+    let title = t!("Set up {name}", name = name);
+    let titled = !q.choices.is_empty() && q.choices.iter().all(|(v, _)| !v.is_empty());
+    let seg = titled && q.exclusive && q.choices.len() <= 6;
+    // the pick-list opens on rclone's own default; an empty typed answer settles to it too
+    let sel = Rc::new(Cell::new(q.choices.iter().position(|(v, _)| v == &q.default).unwrap_or(0)));
+    let cont = {
+        let q = q.clone();
+        let picked = sel.clone();
+        prompt::Button::new(t!("Continue"), Kind::Primary, move |value, window, cx| {
+            let mut v = value.unwrap_or_default().trim().to_string();
+            if v.is_empty() {
+                v = if seg { q.choices[picked.get().min(q.choices.len() - 1)].0.clone() } else { q.default.clone() };
+            }
+            if !q.valid(&v) {
+                return Err(if q.required { t!("Enter an answer").to_string() } else { t!("Choose one of the listed answers").to_string() });
+            }
+            let (n, be, st) = (name.clone(), backend.clone(), state.clone());
+            window.defer(cx, move |window, cx| wizard_round(n, be, Some((st, v)), window, cx));
+            Ok(())
+        })
+    };
+    if q.secret {
+        prompt::show_secret(title, Some(msg), q.default.clone(), vec![cont, cancel], window, cx);
+    } else if seg {
+        prompt::show_with(
+            title,
+            Some(msg),
+            None,
+            vec![Choice {
+                label: q.name.as_str().into(),
+                options: q.choices.iter().map(|(v, h)| if h.is_empty() { v.as_str().into() } else { h.as_str().into() }).collect(),
+                selected: sel,
+                on_change: None,
+            }],
+            vec![cont, cancel],
+            window,
+            cx,
+        );
+    } else {
+        let msg = if titled {
+            format!("{}\n{}\n{}", msg, t!("One of these, or empty for the default:"), q.choices.iter().map(|(v, _)| v.as_str()).collect::<Vec<_>>().join(", "))
+        } else {
+            msg
+        };
+        let placeholder = if q.default.is_empty() { t!("optional").to_string() } else { q.default.clone() };
+        prompt::show(title, Some(msg), Some((String::new(), placeholder)), vec![cont, cancel], window, cx);
+    }
+}
+
+/// The wizard ended well: the account is rclone's to keep. Offer what it was all for.
+fn account_done_step(name: String, window: &mut Window, cx: &mut App) {
+    let title = t!("{name} is ready", name = name);
+    let add = prompt::Button::new(t!("Add a folder"), Kind::Primary, move |_v, window, cx| {
+        let path = format!("{name}:");
+        window.defer(cx, move |window, cx| browse_step(path, window, cx));
+        Ok(())
+    });
+    let msg = t!("The account is saved in rclone's configuration and stays after rfiles closes.").to_string();
+    prompt::show(title, Some(msg), None, vec![add, close()], window, cx);
+}
+
+/// Ends a wizard that is between rounds: forgets the half-written account and closes.
+fn wizard_cancel(name: &str) -> prompt::Button {
+    let name = name.to_string();
+    prompt::Button::new(t!("Cancel"), Kind::Normal, move |_v, _w, _cx| {
+        rc_abandon(&name);
+        Ok(())
+    })
 }
 
 /// `parent` plus a folder name, the way rclone writes paths.
