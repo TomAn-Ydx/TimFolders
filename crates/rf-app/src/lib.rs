@@ -20,6 +20,7 @@ mod xwayland;
 mod folder_history;
 mod new_folders;
 mod bulk_rename;
+mod cloud;
 mod command_palette;
 mod commandbar;
 mod conflict_dialog;

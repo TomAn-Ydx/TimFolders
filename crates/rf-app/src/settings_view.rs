@@ -33,13 +33,14 @@ pub enum Page {
     DragDrop,
     Actions,
     Tags,
+    Cloud,
     Look,
     Dev,
     Advanced,
     About,
 }
 
-const PAGES: [(Page, L, &str); 12] = [
+const PAGES: [(Page, L, &str); 13] = [
     (Page::General, L::Settings, "General"),
     (Page::Appearance, L::Palette, "Appearance"),
     (Page::Layout, L::LayoutGrid, "Layout"),
@@ -48,6 +49,7 @@ const PAGES: [(Page, L, &str); 12] = [
     (Page::DragDrop, L::Move, "Drag and drop"),
     (Page::Actions, L::Keyboard, "Actions"),
     (Page::Tags, L::Tag, "Tags"),
+    (Page::Cloud, L::Cloud, "Cloud folders"),
     (Page::Look, L::Eye, "DirectLook"),
     (Page::Dev, L::SquareTerminal, "Developer tools"),
     (Page::Advanced, L::Wrench, "Advanced"),
@@ -246,6 +248,7 @@ fn build_page(page: Page, p: &Palette, s: &Settings, window: &mut Window, cx: &m
         Page::DragDrop => drag_drop(p, s, cx),
         Page::Actions => actions(p, cx),
         Page::Tags => tags(p, cx),
+        Page::Cloud => cloud(p, s, cx),
         Page::Look => look(p, s, cx),
         Page::Dev => dev(p, s),
         Page::Advanced => advanced(p, s),
@@ -1669,10 +1672,19 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     let on = shown("drives");
                     move |_, cx| settings::update(cx, |s| show_section(s, "drives", !on))
                 })),
-                sub(&pp, t!("Cloud folders"), None, switch("sb-cloud", &pp, shown("cloud"), {
+                sub(&pp, t!("Cloud and Linux"), None, switch("sb-cloud", &pp, shown("cloud"), {
                     let on = shown("cloud");
                     move |_, cx| settings::update(cx, |s| show_section(s, "cloud", !on))
                 })),
+                sub(
+                    &pp,
+                    t!("Cloud folders"),
+                    Some(t!("Folders on cloud accounts mounted through rclone (Settings → Cloud folders)")),
+                    switch("sb-cloudfolders", &pp, shown("cloudfolders"), {
+                        let on = shown("cloudfolders");
+                        move |_, cx| settings::update(cx, |s| show_section(s, "cloudfolders", !on))
+                    }),
+                ),
                 sub(&pp, t!("Network"), None, switch("sb-net", &pp, shown("network"), {
                     let on = shown("network");
                     move |_, cx| settings::update(cx, |s| show_section(s, "network", !on))
@@ -2807,6 +2819,190 @@ fn tag_name_dialog(existing: Option<(u32, String)>, window: &mut Window, cx: &mu
         window,
         cx,
     );
+}
+
+/// Settings → Cloud folders: rclone's state (with the two install roads when it's
+/// missing) and the folder list — what each mounts where, and the buttons that mount,
+/// edit, move and remove them (`crate::cloud`).
+fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+    use crate::cloud;
+    let st = cloud::status(cx);
+    // the status card's right side: what rclone does right now, plus its buttons
+    let control: AnyElement = if !st.checked {
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(Icon::new(L::LoaderCircle).size(px(14.)).text_color(p.text_tertiary))
+            .child(div().text_xs().text_color(p.text_secondary).child(t!("Looking for rclone…")))
+            .into_any_element()
+    } else if st.bin.is_some() {
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(div().text_xs().text_color(p.text_secondary).child(format!("rclone {}", st.version.as_deref().unwrap_or("?"))))
+            .child(button("cloud-refresh", p, t!("Refresh"), |_, cx| cloud::refresh(cx)))
+            .into_any_element()
+    } else {
+        h_flex()
+            .gap_2()
+            .child(button("cloud-install", p, t!("Install rclone"), |window, cx| cloud::install_dialog(window, cx)))
+            .child(button("cloud-install-pkg", p, t!("With the package manager"), |window, cx| cloud::install_package_dialog(window, cx)))
+            .into_any_element()
+    };
+    let head = card_body(
+        p,
+        L::Cloud,
+        t!("Cloud folders").into(),
+        Some(
+            t!("Folders on cloud accounts — Google Drive, OneDrive, SFTP and more — mounted as ordinary folders by rclone.")
+                .to_string()
+                .into(),
+        ),
+        Some(control),
+    );
+    // the last thing that happened or went wrong, above the list
+    let note = match (&st.error, &st.note) {
+        (Some(e), _) => Some(
+            div()
+                .px_4()
+                .py_2()
+                .text_xs()
+                .text_color(p.danger)
+                .child(e.clone())
+                .into_any_element(),
+        ),
+        (None, Some(n)) => Some(
+            div()
+                .px_4()
+                .py_2()
+                .text_xs()
+                .text_color(p.text_secondary)
+                .child(n.clone())
+                .into_any_element(),
+        ),
+        (None, None) => None,
+    };
+    let mut list = v_flex();
+    for (i, f) in s.cloud_folders.iter().enumerate() {
+        let mounted = st.mounts.iter().any(|m| m.path == f.mount_point);
+        let busy = st.busy.contains(&f.name);
+        let shown = f.name.clone();
+        let where_ = format!("{} → {}{}", f.remote, f.mount_point.display(), if f.enabled { String::new() } else { format!(" · {}", t!("hidden from the sidebar")) });
+        let mount_btn = if mounted {
+            button(("cloud-um", i), p, t!("Unmount"), {
+                let n = shown.clone();
+                move |_, cx| cloud::unmount(&n, cx)
+            })
+        } else {
+            button(("cloud-m", i), p, t!("Mount"), {
+                let n = shown.clone();
+                move |_, cx| cloud::mount(&n, None, cx)
+            })
+        };
+        list = list.child(
+            h_flex()
+                .min_h(px(48.))
+                .pl(px(56.))
+                .pr_4()
+                .py_1()
+                .gap_3()
+                .items_center()
+                .child(
+                    Icon::new(if mounted { L::FolderOpen } else { L::Cloud })
+                        .size(px(16.))
+                        .text_color(if mounted { p.text_secondary } else { p.text_tertiary }),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(div().text_sm().child(shown.clone()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_secondary)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_overflow(crate::theme::ellipsis())
+                                .child(where_),
+                        ),
+                )
+                // a running mount/unmount shows a spinner instead of its button
+                .child(if busy {
+                    Icon::new(L::LoaderCircle).size(px(16.)).text_color(p.text_tertiary).into_any_element()
+                } else {
+                    mount_btn
+                })
+                .child(button(("cloud-edit", i), p, t!("Edit"), {
+                    let n = shown.clone();
+                    move |window, cx| cloud::edit_dialog(&n, window, cx)
+                }))
+                .child(button(("cloud-move", i), p, t!("Move…"), {
+                    let n = shown.clone();
+                    move |_, cx| cloud_move_dialog(&n, cx)
+                }))
+                .child(button(("cloud-del", i), p, t!("Remove"), {
+                    let n = shown.clone();
+                    move |window, cx| cloud::confirm_remove(&n, window, cx)
+                })),
+        );
+    }
+    if s.cloud_folders.is_empty() {
+        list = list.child(
+            div()
+                .px_4()
+                .py_3()
+                .text_sm()
+                .text_color(p.text_secondary)
+                .child(t!("No cloud folders yet. Add one with New below.")),
+        );
+    }
+    // the row of the flow's own buttons, under the list
+    let unmounted = s.cloud_folders.iter().filter(|f| f.enabled && !st.mounts.iter().any(|m| m.path == f.mount_point)).count();
+    let tools = h_flex()
+        .px_4()
+        .py_3()
+        .gap_3()
+        .child(button("cloud-new", p, t!("New cloud folder"), |window, cx| cloud::add_dialog(window, cx)))
+        .when(!st.stray.is_empty(), |d| {
+            d.child(button("cloud-adopt", p, t!("Adopt an existing mount"), |window, cx| cloud::adopt_dialog(window, cx)))
+        })
+        .when(st.bin.is_some() && unmounted > 1, |d| d.child(button("cloud-all", p, t!("Mount all"), |_, cx| cloud::mount_all(cx))));
+    let in_sidebar = !s.sidebar_hidden.iter().any(|h| h == "cloudfolders");
+    vec![
+        shell(p)
+            .child(head)
+            .children(note)
+            .child(div().h(px(1.)).bg(p.divider))
+            .child(list)
+            .child(div().h(px(1.)).bg(p.divider))
+            .child(tools)
+            .into_any_element(),
+        card(
+            p,
+            L::PanelLeft,
+            t!("Cloud folders in the sidebar"),
+            Some(t!("One row per folder under a section of its own; an unmounted row opens after mounting it.")),
+            sw("cloudfolders-sidebar", p, in_sidebar, |s, v| show_section(s, "cloudfolders", v)),
+        ),
+    ]
+}
+
+/// The desktop's folder dialog for a new mount point, then the move itself (the mount
+/// follows, and remounts where it ran).
+fn cloud_move_dialog(name: &str, cx: &mut App) {
+    let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
+    let title = t!("New place for the mount").to_string();
+    rf_linux::sta::run(move |owner| {
+        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder));
+    });
+    let name = name.to_string();
+    cx.spawn(async move |cx| {
+        let Ok(Some(dir)) = rx.await else { return };
+        let _ = cx.update(|cx| crate::cloud::move_mount_point(&name, dir, cx));
+    })
+    .detach();
 }
 
 fn dev(p: &Palette, s: &Settings) -> Vec<AnyElement> {

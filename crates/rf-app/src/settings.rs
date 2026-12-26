@@ -594,6 +594,43 @@ pub struct SidebarGroup {
     pub folded: bool,
 }
 
+/// One cloud folder (`Settings::cloud_folders`, Settings › Cloud folders): a folder of an
+/// rclone account mounted on the disk as an ordinary folder (`crate::cloud`). The name says
+/// what the sidebar calls it and is kept unique; the mount point defaults under `~/.cloud`,
+/// hidden from the normal folder views so the cloud shows in exactly one place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CloudFolder {
+    /// Unique among `cloud_folders`.
+    pub name: String,
+    /// rclone's `remote:folder`, e.g. `gdrive:Photos`.
+    pub remote: String,
+    /// The folder it is (or will be) mounted on.
+    pub mount_point: std::path::PathBuf,
+    /// Show it in the sidebar.
+    pub enabled: bool,
+    /// Mount it in the background when rfiles starts.
+    pub auto_mount: bool,
+    /// rclone's `--vfs-cache-mode`: off, minimal, writes or full.
+    pub vfs_cache: String,
+    /// Extra arguments for the mount command, split on spaces ("" = none).
+    pub extra_args: String,
+}
+
+impl Default for CloudFolder {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            remote: String::new(),
+            mount_point: std::path::PathBuf::new(),
+            enabled: true,
+            auto_mount: false,
+            vfs_cache: "full".to_string(),
+            extra_args: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -645,6 +682,9 @@ pub struct Settings {
     pub sidebar_groups_on: bool,
     /// KDE Connect devices under the sidebar's Network section (off by default: no section and no daemon polling).
     pub kde_connect: bool,
+    /// The cloud folders of Settings › Cloud folders: rclone folders mounted as ordinary folders (see [`CloudFolder`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cloud_folders: Vec<CloudFolder>,
     /// How many folders the sidebar's "Recent folders" section lists, the last visited ones, under the pins; 0, the
     /// default: no such section.
     pub sidebar_recent: usize,
@@ -959,6 +999,7 @@ impl Default for Settings {
             sidebar_groups: Vec::new(),
             sidebar_groups_on: false,
             kde_connect: false,
+            cloud_folders: Vec::new(),
             sidebar_recent: 0,
             list_columns_first: false,
             expand_folders: true,
@@ -1706,7 +1747,7 @@ pub fn app_dir() -> Option<std::path::PathBuf> {
 
 #[cfg(test)]
 mod lenient_tests {
-    use super::Settings;
+    use super::{CloudFolder, Settings};
 
     /// Reading the headers of selected clips costs disk reads: off until the user turns it on.
     #[test]
@@ -1773,6 +1814,27 @@ mod lenient_tests {
         assert!(!Settings::parse_lenient("theme = \"dark\"\n").unwrap().kde_connect);
         let custom = Settings { kde_connect: true, ..Default::default() };
         assert!(Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap().kde_connect);
+    }
+
+    /// Cloud folders: none in a file from before them, and records survive a save with their defaults.
+    #[test]
+    fn cloud_folders_default_absent_and_round_trip() {
+        assert!(Settings::default().cloud_folders.is_empty());
+        assert!(Settings::parse_lenient("theme = \"dark\"\n").unwrap().cloud_folders.is_empty());
+        let custom = Settings {
+            cloud_folders: vec![CloudFolder {
+                name: "Photos".into(),
+                remote: "gdrive:Photos".into(),
+                mount_point: std::path::PathBuf::from("/home/u/.cloud/Photos"),
+                auto_mount: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let back = Settings::parse_lenient(&toml::to_string_pretty(&custom).unwrap()).unwrap();
+        assert_eq!(back.cloud_folders, custom.cloud_folders);
+        assert!(back.cloud_folders[0].enabled, "a folder shows in the sidebar unless it's switched off");
+        assert_eq!(back.cloud_folders[0].vfs_cache, "full");
     }
 
     #[test]

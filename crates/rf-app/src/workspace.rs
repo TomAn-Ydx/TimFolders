@@ -25,6 +25,9 @@ mod sidebar_groups_view;
 // KDE Connect devices under Network (`Settings::kde_connect`): rows, menus and actions
 #[path = "kde_connect_view.rs"]
 mod kde_connect_view;
+// rclone cloud folders (`Settings::cloud_folders`): rows, menus and mount actions
+#[path = "cloud_view.rs"]
+mod cloud_view;
 
 /// Payload while a pinned sidebar entry is dragged (reordering).
 #[derive(Clone)]
@@ -585,6 +588,8 @@ impl Workspace {
         let places = cx.new(Places::new);
         let kde_connect = cx.global::<crate::settings::Settings>().kde_connect;
         places.update(cx, |p, cx| p.set_kde_enabled(kde_connect, cx));
+        // rclone cloud folders: the first check, the auto-mount pass, and mount watching
+        crate::cloud::init(cx);
         let images = cx.new(ImageCache::new);
         let ops = cx.global::<crate::status_center::OpsGlobal>().0.clone();
         cx.observe(&ops, |_, _, cx| cx.notify()).detach();
@@ -4117,13 +4122,26 @@ impl Workspace {
         let target2 = target.clone();
         let target3 = target.clone();
         let spring_to = target.clone();
-        let drop_dir = target.path().map(Path::to_path_buf);
         let kde_id = target.path().and_then(kde_connect_view::kde_device_id).map(str::to_owned);
         let is_kde = kde_id.is_some();
         let kde_root_id = target.path().and_then(kde_connect_view::kde_device_root_id).map(str::to_owned);
         let kde_dim = kde_id.as_deref().is_some_and(|id| {
             !self.places.read(cx).kde_devices.iter().any(|d| d.id == id && d.reachable && d.sftp)
         });
+        // rclone cloud folder row (`crate::cloud`): its target is the exact mount point of an
+        // enabled folder; unmounted ones dim, mount on click, and take no dropped files
+        let cloud_row = if is_kde {
+            None
+        } else if let Some(path) = target.path() {
+            crate::cloud::folder_at_mount_point(cx, path).map(|f| (f.name, crate::cloud::path_mounted(cx, path)))
+        } else {
+            None
+        };
+        let cloud_dim = cloud_row.as_ref().is_some_and(|(_, mounted)| !*mounted);
+        let cloud_click = cloud_row.clone();
+        let cloud_right = cloud_row.clone();
+        let cloud_mid = cloud_row;
+        let drop_dir = if cloud_dim { None } else { target.path().map(Path::to_path_buf) };
         let me_drop = cx.entity().downgrade();
         let drop_bg = p.selection;
         let drop_border = p.accent;
@@ -4183,7 +4201,7 @@ impl Workspace {
             .when(rail, |d| d.justify_center())
             .rounded(theme::RADIUS_SM)
             .text_sm()
-            .when(kde_dim, |d| d.text_color(p.text_tertiary))
+            .when(kde_dim || cloud_dim, |d| d.text_color(p.text_tertiary))
             .relative()
             .when(active, |d| d.bg(p.selection).child(theme::selection_pill(p)))
             .when(!active, |d| d.hover(|s| s.bg(p.hover)))
@@ -4234,6 +4252,11 @@ impl Workspace {
             })
 
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                // a cloud folder row: mounted opens like any folder, unmounted mounts first
+                if let Some((name, _)) = cloud_click.clone() {
+                    this.cloud_open(name, ev.modifiers().control && ev.click_count() < 2, window, cx);
+                    return;
+                }
                 // Ctrl+click: the place in a tab of its own, like Explorer, the folder tree and
                 // the bookmarks bar (upstream rustyfiles issue 5400). The second click of a
                 // double click adds no second tab.
@@ -4265,11 +4288,14 @@ impl Workspace {
             }))
             .when_some(target3.path().map(Path::to_path_buf), |d, path| {
                 let kde_right = kde_root_id.clone();
+                let cloud_right = cloud_right.map(|(name, _)| name);
                 d.on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        if let Some(id) = kde_right.as_deref() {
+                        if let Some(name) = cloud_right.as_deref() {
+                            this.cloud_menu(name.to_string(), window, cx);
+                        } else if let Some(id) = kde_right.as_deref() {
                             this.kde_device_menu(id, window, cx);
                         } else {
                             this.sidebar_menu(path.clone(), window, cx);
@@ -4280,7 +4306,9 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    if is_kde {
+                    if let Some((name, _)) = cloud_mid.clone() {
+                        this.cloud_open(name, true, window, cx);
+                    } else if is_kde {
                         this.kde_open_location(target2.clone(), true, window, cx);
                     } else {
                         this.open_place_tab(target2.clone(), window, cx);
@@ -4670,6 +4698,8 @@ impl Workspace {
         }
         // KDE Connect devices, under Network (independent of whether Network is shown)
         col = self.append_kde_connect(col, &cur, rail, p, cx);
+        // rclone cloud folders, after KDE Connect (`Settings::cloud_folders`)
+        col = self.append_cloud(col, &cur, rail, p, cx);
         let tag_defs = if shown("tags") { cx.global::<crate::tags::Tags>().0.defs.clone() } else { Vec::new() };
         if !tag_defs.is_empty() {
             col = col.child(self.sidebar_fold(header(t!("Tags")), t!("Tags"), "tags", folded("tags"), rail, p, cx));

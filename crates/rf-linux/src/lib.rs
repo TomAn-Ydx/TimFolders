@@ -67,6 +67,7 @@ pub mod udisks;
 pub mod usershare;
 pub mod indexer;
 pub mod nameindex;
+pub mod rclone;
 pub mod remote;
 pub mod folder_custom;
 pub mod perms;

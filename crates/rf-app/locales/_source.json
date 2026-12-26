@@ -7332,5 +7332,330 @@
   "id": "5316d45b",
   "en": "Paired KDE Connect devices under Network",
   "new": true
+ },
+ {
+  "id": "ad821390",
+  "en": "rclone isn't installed — install it on the Cloud folders page",
+  "new": true
+ },
+ {
+  "id": "a610132a",
+  "en": "Mounted {name}.",
+  "new": true
+ },
+ {
+  "id": "a2ffb6c4",
+  "en": "Couldn't mount the cloud folder",
+  "new": true
+ },
+ {
+  "id": "e6eb54e7",
+  "en": "Unmounted {name}.",
+  "new": true
+ },
+ {
+  "id": "c0d5847b",
+  "en": "Couldn't unmount the cloud folder",
+  "new": true
+ },
+ {
+  "id": "b50cbd40",
+  "en": "Install",
+  "new": true
+ },
+ {
+  "id": "0e829b42",
+  "en": "Downloading rclone — {pct}%",
+  "new": true
+ },
+ {
+  "id": "d91a16db",
+  "en": "Unpacking…",
+  "new": true
+ },
+ {
+  "id": "aac9530a",
+  "en": "Installed rclone {v}.",
+  "new": true
+ },
+ {
+  "id": "5faae06c",
+  "en": "The official rclone program for this computer, installed as ~/.local/bin/rclone. No administrator password is needed.",
+  "new": true
+ },
+ {
+  "id": "42f01753",
+  "en": "Install rclone",
+  "new": true
+ },
+ {
+  "id": "c4be2aeb",
+  "en": "Waiting for the password…",
+  "new": true
+ },
+ {
+  "id": "49953cae",
+  "en": "Installed rclone with the package manager.",
+  "new": true
+ },
+ {
+  "id": "9f37cc5c",
+  "en": "Install with the package manager",
+  "new": true
+ },
+ {
+  "id": "57b46101",
+  "en": "Your distribution's own package manager installs rclone. Its administrator password will be asked.",
+  "new": true
+ },
+ {
+  "id": "85860145",
+  "en": "Nothing to adopt",
+  "new": true
+ },
+ {
+  "id": "ebaa977e",
+  "en": "Every rclone mount already has a cloud folder.",
+  "new": true
+ },
+ {
+  "id": "40426aca",
+  "en": "Mount found",
+  "new": true
+ },
+ {
+  "id": "b21ce7f1",
+  "en": "Adopt",
+  "new": true
+ },
+ {
+  "id": "93b24460",
+  "en": "Adopt an existing mount",
+  "new": true
+ },
+ {
+  "id": "5dcb4e20",
+  "en": "This rclone mount was started outside rfiles. A cloud folder will point at it; the mount itself keeps running.",
+  "new": true
+ },
+ {
+  "id": "9dc3aa14",
+  "en": "Add",
+  "new": true
+ },
+ {
+  "id": "68827fef",
+  "en": "A cloud folder with that name already exists",
+  "new": true
+ },
+ {
+  "id": "24dce7e5",
+  "en": "Cloud folder name",
+  "new": true
+ },
+ {
+  "id": "6a35a318",
+  "en": "No accounts yet",
+  "new": true
+ },
+ {
+  "id": "a66fb5a4",
+  "en": "rclone has no account yet. Add one with 'rclone config' in a terminal; rfiles will find it here.",
+  "new": true
+ },
+ {
+  "id": "7d48b20e",
+  "en": "Couldn't read rclone's accounts",
+  "new": true
+ },
+ {
+  "id": "59f8a2fc",
+  "en": "Account",
+  "new": true
+ },
+ {
+  "id": "ab43d664",
+  "en": "Continue",
+  "new": true
+ },
+ {
+  "id": "36fc142c",
+  "en": "New cloud folder",
+  "new": true
+ },
+ {
+  "id": "5522f05f",
+  "en": "Choose the account the folder lives on.",
+  "new": true
+ },
+ {
+  "id": "fc4b9e32",
+  "en": "Couldn't list {path}",
+  "new": true
+ },
+ {
+  "id": "211ee3ab",
+  "en": "Open subfolder",
+  "new": true
+ },
+ {
+  "id": "87db1aa0",
+  "en": "(no folders)",
+  "new": true
+ },
+ {
+  "id": "3a351108",
+  "en": "Choose this folder",
+  "new": true
+ },
+ {
+  "id": "5ff407c1",
+  "en": "Choose the folder",
+  "new": true
+ },
+ {
+  "id": "6a798f9c",
+  "en": "Enter an absolute path",
+  "new": true
+ },
+ {
+  "id": "32736272",
+  "en": "Pick a folder of its own, not your whole home",
+  "new": true
+ },
+ {
+  "id": "3eaa9c84",
+  "en": "Mount when rfiles starts",
+  "new": true
+ },
+ {
+  "id": "7f828b14",
+  "en": "Show in the sidebar",
+  "new": true
+ },
+ {
+  "id": "1bc597c9",
+  "en": "Another cloud folder mounts there already",
+  "new": true
+ },
+ {
+  "id": "26efc7a0",
+  "en": "Added {name}.",
+  "new": true
+ },
+ {
+  "id": "48ae6029",
+  "en": "File cache",
+  "new": true
+ },
+ {
+  "id": "cf4dde40",
+  "en": "Unmount it before changing where it mounts",
+  "new": true
+ },
+ {
+  "id": "966c9f6d",
+  "en": "Saved {name}.",
+  "new": true
+ },
+ {
+  "id": "89100099",
+  "en": "{name} is mounted. rfiles will unmount it and forget the folder; nothing in the cloud changes.",
+  "new": true
+ },
+ {
+  "id": "37ed1a5d",
+  "en": "rfiles will forget this folder; nothing in the cloud changes.",
+  "new": true
+ },
+ {
+  "id": "10e6498b",
+  "en": "Remove {name}?",
+  "new": true
+ },
+ {
+  "id": "ae0356fa",
+  "en": "Removed {name}.",
+  "new": true
+ },
+ {
+  "id": "88274f58",
+  "en": "Moved the mount point of {name}.",
+  "new": true
+ },
+ {
+  "id": "f0abf34e",
+  "en": "rclone isn't installed — open Settings",
+  "new": true
+ },
+ {
+  "id": "5669b31d",
+  "en": "Move mount point…",
+  "new": true
+ },
+ {
+  "id": "e4e071af",
+  "en": "New place for the mount",
+  "new": true
+ },
+ {
+  "id": "34a3f9de",
+  "en": "Edit settings…",
+  "new": true
+ },
+ {
+  "id": "6c33b080",
+  "en": "Folders on cloud accounts mounted through rclone (Settings → Cloud folders)",
+  "new": true
+ },
+ {
+  "id": "98b98460",
+  "en": "Looking for rclone…",
+  "new": true
+ },
+ {
+  "id": "5ecf91e5",
+  "en": "With the package manager",
+  "new": true
+ },
+ {
+  "id": "8e4d732d",
+  "en": "Folders on cloud accounts — Google Drive, OneDrive, SFTP and more — mounted as ordinary folders by rclone.",
+  "new": true
+ },
+ {
+  "id": "16e8e070",
+  "en": "hidden from the sidebar",
+  "new": true
+ },
+ {
+  "id": "0cebeca0",
+  "en": "Move…",
+  "new": true
+ },
+ {
+  "id": "3d47121a",
+  "en": "No cloud folders yet. Add one with New below.",
+  "new": true
+ },
+ {
+  "id": "1b6cb7bd",
+  "en": "Mount all",
+  "new": true
+ },
+ {
+  "id": "485cad71",
+  "en": "Cloud folders in the sidebar",
+  "new": true
+ },
+ {
+  "id": "6ebe60db",
+  "en": "One row per folder under a section of its own; an unmounted row opens after mounting it.",
+  "new": true
+ },
+ {
+  "id": "6493eed3",
+  "en": "Completed in {t}",
+  "new": true
  }
 ]
