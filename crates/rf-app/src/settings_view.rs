@@ -812,8 +812,10 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App) -> AnyElement {
                     // vertical scrollbar, painted over the content like the file list (a sibling,
                     // not a child of the scrolled box: inside it would be shifted with the content
                     // and counted in the scroll height). Outside the sideways scroller it stays at
-                    // the window's right edge, reachable however far the page is scrolled sideways.
-                    .child(Scrollbar::vertical(&scroll).id("settings-scrollbar").mode(cx.global::<crate::settings::Settings>().scrollbar_mode()))
+                    // the window's right edge, reachable however far the page is scrolled sideways:
+                    // the bar's own bounds are its viewport (viewport_from_layout), not the page's,
+                    // which rides the sideways scroll out of sight.
+                    .child(Scrollbar::vertical(&scroll).id("settings-scrollbar").mode(crate::settings::vertical_scrollbar_mode()).viewport_from_layout())
                     // gpui paints no bar of its own, so the sideways bar is one of ours too
                     .child(Scrollbar::horizontal(&xscroll).id("settings-hscrollbar").mode(cx.global::<crate::settings::Settings>().scrollbar_mode())),
                 ),

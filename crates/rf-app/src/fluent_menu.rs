@@ -585,7 +585,7 @@ impl MenuView {
         // actually overflows (a short menu stays clean)
         if scrolls {
             list = list.child(
-                Scrollbar::vertical(scroll).id(("menu-scroll", lv)).mode(cx.global::<crate::settings::Settings>().scrollbar_mode()),
+                Scrollbar::vertical(scroll).id(("menu-scroll", lv)).mode(crate::settings::vertical_scrollbar_mode()),
             );
         }
         v_flex()

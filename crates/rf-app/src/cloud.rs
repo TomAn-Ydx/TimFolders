@@ -146,6 +146,15 @@ pub fn folder_at_mount_point(cx: &App, path: &Path) -> Option<CloudFolder> {
     cx.global::<Settings>().cloud_folders.iter().find(|f| f.enabled && f.mount_point == path).cloned()
 }
 
+/// The service a cloud folder's own tab wears: the brand of its baked-in official logo
+/// and the service's own name ("Google Drive"), for a folder whose name matches one of
+/// the services rfiles draws a logo for. `None` for any other path — an ordinary folder's
+/// tab keeps its own name and picture.
+pub fn tab_service(cx: &App, path: &Path) -> Option<(&'static str, &'static str)> {
+    let brand = crate::places::cloud_brand(&folder_at_mount_point(cx, path)?.name)?;
+    Some((brand, crate::places::cloud_service_name(brand)?))
+}
+
 /// Whether that path is a live rclone mount right now.
 pub fn path_mounted(cx: &App, path: &Path) -> bool {
     status(cx).mounts.iter().any(|m| m.path == path)

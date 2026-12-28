@@ -1380,8 +1380,13 @@ impl Workspace {
         if self.tabs.get(ix).is_some_and(|t| t.pinned) {
             return;
         }
-        // the active index may stay the same while the tab under it changes: re-scroll
-        self.tab_scrolled_to = None;
+        // the active index may stay the same while the tab under it changes: re-scroll —
+        // but only when the closed tab stands at or left of the active one and could move
+        // it out of sight; closing right of it shifts nothing the active tab needs, and
+        // the strip stays wherever it was scrolled
+        if ix <= self.active {
+            self.tab_scrolled_to = None;
+        }
         if self.tabs.len() <= 1 {
             window.remove_window();
             return;
@@ -2363,7 +2368,7 @@ impl Workspace {
             card = card.child(
                 Scrollbar::vertical(&self.addr_scroll)
                     .id("addr-sug-scrollbar")
-                    .mode(cx.global::<crate::settings::Settings>().scrollbar_mode()),
+                    .mode(crate::settings::vertical_scrollbar_mode()),
             );
         }
         Some(deferred(card).with_priority(2).into_any_element())
@@ -2769,17 +2774,28 @@ impl Workspace {
             let pinned = tab.pinned;
             // the user's own name replaces the folder's name in the tab
             let custom = tab.name.clone();
-            let title: SharedString = custom.clone().map(SharedString::from).unwrap_or_else(|| v.title(cx).into());
+            // a cloud folder's own tab wears the service: its official logo where rfiles
+            // has one baked in, the service's name as the label — the sidebar's row does
+            // the same; an ordinary folder's tab keeps its own name and picture
+            let service = v.location().path().and_then(|p| crate::cloud::tab_service(cx, p));
+            let title: SharedString = custom
+                .clone()
+                .or_else(|| service.map(|(_, name)| name.to_string()))
+                .map(SharedString::from)
+                .unwrap_or_else(|| v.title(cx).into());
             let icon = v.tab_icon();
             let themed = v.theme_icon_names();
             let tab_dir = v.location().path().map(Path::to_path_buf);
             let tab_w = if pinned { TAB_PINNED_W } else { unpinned_w };
-            // a pinned tab shows no name, so its tooltip is the name (and the folder beside a name of its own)
-            let tab_tip: Option<String> = pinned.then(|| match (&tab_dir, &custom) {
-                (Some(d), Some(name)) => format!("{name} - {}", d.display()),
-                (Some(d), None) => d.display().to_string(),
-                _ => title.to_string(),
-            });
+            // the folder's whole path on hover, as the column of tabs wears it: a name of
+            // its own beside the path, and a pinned tab — which shows no name — the name
+            // in the tooltip's place
+            let tab_tip: Option<String> = match (&tab_dir, &custom) {
+                (Some(d), Some(name)) => Some(format!("{name} - {}", d.display())),
+                (Some(d), None) => Some(d.display().to_string()),
+                (None, _) if pinned => Some(title.to_string()),
+                (None, _) => None,
+            };
             let active = i == self.active;
             let drag = TabDrag { ix: i, title: title.clone().into() };
             let accent = p.accent;
@@ -2789,6 +2805,13 @@ impl Workspace {
             let mut glyph = Icon::new(icon).size(px(14.)).flex_shrink_0().text_color(if active { p.accent } else { p.text_secondary }).into_any_element();
             if themed_icons {
                 if let Some(im) = self.images.update(cx, |c, cx| c.theme_icon_named(&themed, TAB_ICON_PX, cx)) {
+                    glyph = img(im).size(px(16.)).flex_shrink_0().into_any_element();
+                }
+            }
+            // the service's official logo stands in for the folder glyph and the desktop's
+            // picture alike, as it does on the sidebar's cloud row
+            if let Some((brand, _)) = service {
+                if let Some(im) = places::cloud_logo_image(brand, TAB_ICON_PX, cx) {
                     glyph = img(im).size(px(16.)).flex_shrink_0().into_any_element();
                 }
             }
@@ -2829,6 +2852,8 @@ impl Workspace {
                             .group_hover("tab", |s| s.visible())
                             .hover(|s| s.bg(p.pressed))
                             .child(Icon::new(L::X).size(px(12.)))
+                            // the press stays with the x: the tab's own press would bring the tab forward first
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.close_tab(i, window, cx);
@@ -3018,7 +3043,14 @@ impl Workspace {
         let v = tab.view().read(cx);
         let pinned = tab.pinned;
         let custom = tab.name.clone();
-        let title: SharedString = custom.clone().map(SharedString::from).unwrap_or_else(|| v.title(cx).into());
+        // as in the strip at the top: a cloud folder's own tab wears the service's name,
+        // and below, its official logo
+        let service = v.location().path().and_then(|p| crate::cloud::tab_service(cx, p));
+        let title: SharedString = custom
+            .clone()
+            .or_else(|| service.map(|(_, name)| name.to_string()))
+            .map(SharedString::from)
+            .unwrap_or_else(|| v.title(cx).into());
         let icon = v.tab_icon();
         let tab_dir = v.location().path().map(Path::to_path_buf);
         // the folder's whole path on hover (and the name, when only the icon shows)
@@ -3033,6 +3065,14 @@ impl Workspace {
         let drag = TabDrag { ix: i, title: title.clone() };
         let accent = p.accent;
         let drop_bg = p.selection;
+        // the service's official logo stands in for the folder glyph, as it does on the
+        // sidebar's cloud row and the strip at the top
+        let mut glyph: AnyElement = Icon::new(icon).size(px(14.)).flex_shrink_0().text_color(if active { p.accent } else { p.text_secondary }).into_any_element();
+        if let Some((brand, _)) = service {
+            if let Some(im) = places::cloud_logo_image(brand, TAB_ICON_PX, cx) {
+                glyph = img(im).size(px(16.)).flex_shrink_0().into_any_element();
+            }
+        }
         h_flex()
             .id(("vtab", i))
             .role(Role::Tab)
@@ -3051,7 +3091,7 @@ impl Workspace {
             .when(!active, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover)))
             // the ring of Tab's round on the tab bar: laid over the tab, not a border of it, so nothing in it moves
             .when(self.tabbar_ring == Some(i), |d| d.relative().child(div().absolute().inset_0().rounded(theme::RADIUS_SM).border_2().border_color(p.accent)))
-            .child(Icon::new(icon).size(px(14.)).flex_shrink_0().text_color(if active { p.accent } else { p.text_secondary }))
+            .child(glyph)
             .when(!collapsed, |d| d.child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(title.clone())))
             .when_some(tab_tip.filter(|_| !popups_open), |d, tip| {
                 d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
@@ -4987,7 +5027,6 @@ impl Workspace {
         );
         // Files: Settings stays at the bottom of the sidebar, under a divider
         let bars = !self.sidebar_rail && cx.global::<crate::settings::Settings>().show_scrollbar;
-        let sb_mode = cx.global::<crate::settings::Settings>().scrollbar_mode();
         v_flex()
             .w(px(if self.sidebar_rail { RAIL_W } else { self.sidebar_w }))
             .h_full()
@@ -4997,9 +5036,9 @@ impl Workspace {
                     .min_h_0()
                     .relative()
                     .child(col)
-                    // the bar's mode is the Scrollbar behavior setting's (Settings → Layout);
+                    // the bar stays in view whatever the Scrollbar behavior setting says;
                     // the rail has no list to scroll
-                    .when(bars, |d| d.child(Scrollbar::vertical(&sb_scroll).id("sidebar-scrollbar").mode(sb_mode))),
+                    .when(bars, |d| d.child(Scrollbar::vertical(&sb_scroll).id("sidebar-scrollbar").mode(crate::settings::vertical_scrollbar_mode()))),
             )
             .child(div().mx_2().h(px(1.)).bg(p.divider))
             .child(div().px_2().py_1().child(settings))

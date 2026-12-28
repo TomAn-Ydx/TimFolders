@@ -1140,10 +1140,19 @@ impl Default for Settings {
     }
 }
 
+/// The mode every vertical scrollbar wears: always in view, whatever the Scrollbar
+/// behavior setting says (it governs the horizontal ones). A vertical bar that stays
+/// put is what keeps the height readable while a wide page is scrolled sideways — and
+/// a bar that hides itself is a bar that can't be grabbed to find one's place.
+pub fn vertical_scrollbar_mode() -> ScrollbarMode {
+    ScrollbarMode::Always
+}
+
 impl Global for Settings {}
 
 impl Settings {
-    /// The mode every scrollbar uses, per Settings → Layout → Scrollbar behavior.
+    /// The mode every horizontal scrollbar uses, per Settings → Layout → Scrollbar behavior.
+    /// (Vertical bars don't read this — see [`vertical_scrollbar_mode`].)
     pub fn scrollbar_mode(&self) -> ScrollbarMode {
         match self.scrollbar_behavior {
             ScrollbarBehavior::AutoHide => ScrollbarMode::Scrolling,

@@ -448,7 +448,7 @@ impl Render for SelectView {
                     .min_h_0()
                     .relative()
                     .child(list)
-                    .child(Scrollbar::vertical(&self.scroll).id("select-scrollbar").mode(cx.global::<crate::settings::Settings>().scrollbar_mode())),
+                    .child(Scrollbar::vertical(&self.scroll).id("select-scrollbar").mode(crate::settings::vertical_scrollbar_mode())),
             )
     }
 }

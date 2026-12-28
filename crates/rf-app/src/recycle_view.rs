@@ -421,7 +421,7 @@ impl Render for RecycleView {
                     .flex_1()
                     .p_1p5(),
                 )
-                .when(bars, |d| d.child(Scrollbar::vertical(&self.scroll).id("recycle-scrollbar").mode(cx.global::<crate::settings::Settings>().scrollbar_mode())))
+                .when(bars, |d| d.child(Scrollbar::vertical(&self.scroll).id("recycle-scrollbar").mode(crate::settings::vertical_scrollbar_mode())))
                 .into_any_element()
         };
         v_flex()

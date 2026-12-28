@@ -682,7 +682,7 @@ impl PickerView {
             list = list.child(
                 Scrollbar::vertical(&self.addr_scroll)
                     .id("pick-addr-sug-scrollbar")
-                    .mode(cx.global::<crate::settings::Settings>().scrollbar_mode()),
+                    .mode(crate::settings::vertical_scrollbar_mode()),
             );
         }
         list
@@ -1142,7 +1142,7 @@ impl PickerView {
             .relative()
             .child(col)
             .when(cx.global::<crate::settings::Settings>().show_scrollbar, |d| {
-                d.child(Scrollbar::vertical(&self.side_scroll).id("pick-sidebar-scrollbar").mode(cx.global::<crate::settings::Settings>().scrollbar_mode()))
+                d.child(Scrollbar::vertical(&self.side_scroll).id("pick-sidebar-scrollbar").mode(crate::settings::vertical_scrollbar_mode()))
             })
     }
 

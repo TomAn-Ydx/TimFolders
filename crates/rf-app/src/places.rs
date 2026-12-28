@@ -261,6 +261,19 @@ pub(crate) fn cloud_brand(name: &str) -> Option<&'static str> {
     None
 }
 
+/// The service's own name — what the provider's sign-in page and the wizard's dropdown
+/// show ("Google Drive") — for a brand with a baked-in logo, so a cloud folder's tab can
+/// wear the service's name beside its logo.
+pub(crate) fn cloud_service_name(brand: &'static str) -> Option<&'static str> {
+    match brand {
+        "google-drive" => Some("Google Drive"),
+        "dropbox" => Some("Dropbox"),
+        "onedrive" => Some("OneDrive"),
+        "icloud" => Some("iCloud"),
+        _ => None,
+    }
+}
+
 /// The embedded official logo SVG bytes for a cloud provider brand, or `None` if unknown.
 /// Baked into the binary so installed rfiles shows them too (not just this checkout).
 pub(crate) fn cloud_logo_bytes(name: &str) -> Option<&'static [u8]> {
