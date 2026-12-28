@@ -42,15 +42,23 @@ pub struct Choice {
     pub run: Rc<dyn Fn(&mut Window, &mut App)>,
     /// A picture or glyph drawn before the label (a cloud provider's logo, say).
     pub icon: Option<Pic>,
+    /// A hover tooltip: the option's longer line, for when it has none to show in the
+    /// row itself (what a mode does, say).
+    pub tip: Option<SharedString>,
 }
 
 impl Choice {
     pub fn new(label: impl Into<SharedString>, selected: bool, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { label: label.into(), selected, run: Rc::new(run), icon: None }
+        Self { label: label.into(), selected, run: Rc::new(run), icon: None, tip: None }
     }
     /// Sets the picture drawn before the label.
     pub fn with_icon(mut self, icon: Pic) -> Self {
         self.icon = Some(icon);
+        self
+    }
+    /// Sets the hover tooltip.
+    pub fn with_tip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tip = Some(tip.into());
         self
     }
 }
@@ -403,6 +411,10 @@ impl Render for SelectView {
                     .text_sm()
                     .when(pos == self.hl, |d| d.bg(p.hover))
                     .active(|s| s.bg(p.pressed))
+                    // the option's longer line, when it carries one, waits in the tooltip
+                    .when_some(c.tip.clone(), |d, tip| {
+                        d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                    })
                     .on_hover(cx.listener(move |this, on: &bool, _, cx| {
                         if *on && this.hl != pos {
                             this.hl = pos;

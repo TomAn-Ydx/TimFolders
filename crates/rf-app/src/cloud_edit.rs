@@ -1,16 +1,15 @@
-//! The cloud folder edit window: how much a folder caches, whether it mounts at startup
-//! and shows in the sidebar. The mount point is shown but not typed — a free text box let
-//! anyone paste anything, and moving a folder to another place is the cloud page's
-//! "Move…" job, which asks with a folder picker. A modal window (`WindowKind::Dialog`,
-//! like the icon picker and the Properties window) of a fixed size: the compositor blocks
-//! the window it was opened from while this one is up, and lifts the block when it closes.
-//! The account behind the folder isn't editable — remove the folder and add it again for
-//! that (the Add cloud folder window in [`crate::cloud_add`] walks the whole connection
-//! through in one window).
+//! The cloud folder edit window: whether the folder is mounted, where it is mounted (with
+//! its Move…), how much it caches and whether it mounts at startup. The mount point is
+//! shown but not typed — a free text box let anyone paste anything, and Move… asks with a
+//! folder picker.
+//! A modal window (`WindowKind::Dialog`, like the icon picker and the Properties window) of
+//! a fixed size: the compositor blocks the window it was opened from while this one is up,
+//! and lifts the block when it closes. The account behind the folder isn't editable —
+//! remove the folder and add it again for that (the Add cloud folder window in
+//! [`crate::cloud_add`] walks the whole connection through in one window).
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, TitleBar, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::cloud::{self, VFS};
@@ -24,7 +23,7 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) {
     let Some(f) = cloud::folder(cx, name) else { return };
     let display = window.display(cx).map(|d| d.id());
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(display, size(px(520.), px(640.)), cx))),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(display, size(px(520.), px(430.)), cx))),
         display_id: display,
         window_background: cx.global::<crate::settings::Settings>().backdrop.appearance(),
         app_id: crate::sys::app_id("rfiles"),
@@ -78,8 +77,8 @@ impl EditView {
         }
     }
 
-    /// Writes the edited record. The mount point isn't touched here — moving a folder is
-    /// the cloud page's "Move…", which picks the new place with a folder picker.
+    /// Writes the edited record. The mount point isn't touched here — Move… above picks
+    /// the new place with a folder picker.
     fn save(&mut self, cx: &mut App) {
         let update = CloudFolder {
             enabled: self.show_in,
@@ -107,79 +106,60 @@ impl EditView {
         cloud::refresh(cx);
     }
 
-    /// One checkbox row, drawn like the prompt dialog's: a small accent box with a tick
-    /// when on. It toggles "Show in the sidebar".
-    fn check_row(&self, ix: usize, label: SharedString, on: bool, p: &Palette, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_row()
-            .gap_2()
-            .items_center()
-            .cursor_pointer()
-            .child(
-                div()
-                    .id(("cloud-edit-check", ix))
-                    .w(px(14.))
-                    .h(px(14.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(3.))
-                    .border_1()
-                    .when(on, |d| d.bg(p.accent).border_color(p.accent))
-                    .when(!on, |d| d.border_color(p.text_secondary).hover(|s| s.border_color(p.text)))
-                    .when(on, |d| d.child(Icon::new(L::Check).size(px(10.)).text_color(p.accent_text)))
-                    .on_click(cx.listener(move |this: &mut Self, _, _, cx| {
-                        this.show_in = !this.show_in;
-                        cx.notify();
-                    })),
-            )
-            .child(div().text_sm().child(label))
+    /// The File cache dropdown: rclone's `--vfs-cache-mode` values, each option carrying
+    /// its line in a tooltip; the line under the field (in `render`) says what the chosen
+    /// mode does.
+    fn vfs_select(&mut self, cx: &mut Context<Self>, p: &Palette) -> AnyElement {
+        let weak = cx.entity().downgrade();
+        let shown: SharedString = capitalize(VFS[self.vfs]);
+        let choices = move |_app: &App| {
+            let cur = weak.upgrade().map(|v| v.read(_app).vfs).unwrap_or(0);
+            VFS
+                .iter()
+                .enumerate()
+                .map(|(ix, o)| {
+                    let weak = weak.clone();
+                    crate::select_box::Choice::new(capitalize(o), ix == cur, move |_, cx: &mut App| {
+                        if let Some(v) = weak.upgrade() {
+                            let _ = v.update(cx, |this, cx| {
+                                this.vfs = ix;
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .with_tip(vfs_help(o))
+                })
+                .collect()
+        };
+        crate::select_box::select_box("cloud-edit-vfs", p, shown, choices)
     }
 
-    /// One radio row: the dot, the label, and the wrapped line that explains it — the
-    /// prompt dialog's radios, drawn here so the cache and auto-mount groups match.
-    /// `group` says which pick the click changes: 0 = the cache mode, 1 = auto mount.
-    fn radio_row(&self, ix: usize, group: usize, label: SharedString, desc: SharedString, on: bool, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id(("cloud-edit-radio", group * 1000 + ix))
-            .flex()
-            .flex_row()
-            .gap_2()
-            .items_start()
-            .cursor_pointer()
-            .on_click(cx.listener(move |this: &mut Self, _, _, cx| {
-                if group == 0 {
-                    this.vfs = ix;
-                } else {
-                    this.auto = ix;
-                }
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .mt(px(3.))
-                    .w(px(14.))
-                    .h(px(14.))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(7.))
-                    .border_1()
-                    .border_color(if on { p.accent } else { p.text_secondary })
-                    .when(on, |d| d.child(div().w(px(6.)).h(px(6.)).rounded(px(3.)).bg(p.accent))),
-            )
-            .child(
-                // the column gets the leftover width so the lines wrap inside it
-                // instead of running past the window's edge
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0()
-                    .child(div().text_sm().when(on, |d| d.font_weight(FontWeight::MEDIUM)).child(label))
-                    .child(div().text_xs().text_color(p.text_secondary).child(desc)),
-            )
+    /// The Auto mount dropdown: off, when rfiles starts, at system start — each option
+    /// carrying its line in a tooltip, the chosen one's line under the field.
+    fn auto_select(&mut self, cx: &mut Context<Self>, p: &Palette) -> AnyElement {
+        let weak = cx.entity().downgrade();
+        let shown: SharedString = crate::i18n::t(auto_choices()[self.auto].0).into();
+        let choices = move |_app: &App| {
+            let cur = weak.upgrade().map(|v| v.read(_app).auto).unwrap_or(0);
+            auto_choices()
+                .into_iter()
+                .enumerate()
+                .map(|(ix, (label, desc))| {
+                    let weak = weak.clone();
+                    let label: SharedString = crate::i18n::t(label).into();
+                    crate::select_box::Choice::new(label, ix == cur, move |_, cx: &mut App| {
+                        if let Some(v) = weak.upgrade() {
+                            let _ = v.update(cx, |this, cx| {
+                                this.auto = ix;
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .with_tip(crate::i18n::t(desc))
+                })
+                .collect()
+        };
+        crate::select_box::select_box("cloud-edit-auto", p, shown, choices)
     }
 }
 
@@ -214,39 +194,109 @@ impl Render for EditView {
         }
         let title = format!("{} — {}", t!("Edit"), self.folder.name);
         window.set_window_title(&title);
+        // the window wears its own icon — a cloud, the symbol of the section it belongs to
+        crate::window_icon::apply(window, &[], L::Cloud, p.accent);
         let where_ = format!("{} → {}", self.folder.remote, self.folder.mount_point.display());
 
-        // the cache mode: one radio row per rclone `--vfs-cache-mode` value, each saying in
-        // a wrapped line what the mode does — a row of four bare words made anyone guess
-        let mut radios = v_flex().gap_2();
-        for (oi, o) in VFS.iter().enumerate() {
-            radios = radios.child(self.radio_row(oi, 0, capitalize(o), vfs_help(o), oi == self.vfs, &p, cx));
-        }
+        // the mount point and its Move… — the cloud page's row job, moved into this
+        // window: the app's own folder picker asks for the new place, the mount follows
+        // and remounts there
+        let weak = cx.entity().downgrade();
+        let name = self.folder.name.clone();
+        let initial = self.folder.mount_point.clone();
+        let move_btn = crate::properties_view::dialog_button(&p, "cloud-edit-move", None, t!("Move…"), false, false)
+            .on_click(move |_, _, cx| {
+                let n = name.clone();
+                let weak = weak.clone();
+                let rx = crate::picker::pick_folder_in_app(t!("New place for the mount").to_string(), Some(initial.clone()), cx);
+                cx.spawn(async move |cx| {
+                    let Ok(Some(dir)) = rx.await else { return };
+                    let _ = cx.update(|cx| {
+                        cloud::move_mount_point(&n, dir, cx);
+                        // the record follows the mount: the window shows the new place
+                        if let Some(v) = weak.upgrade() {
+                            let _ = v.update(cx, |this, cx| {
+                                if let Some(f) = cloud::folder(cx, &this.folder.name) {
+                                    this.folder = f;
+                                }
+                                cx.notify();
+                            });
+                        }
+                    });
+                })
+                .detach();
+            });
+
+        // rclone's live state: the Mount switch reads it, and a running mount or unmount
+        // shows a spinner in its place
+        let st = cloud::status(cx);
+        let mounted = st.mounts.iter().any(|m| m.path == self.folder.mount_point);
+        let busy = st.busy.contains(&self.folder.name);
+
+        // Mount — the cloud page row's switch here too, and the window's first control:
+        // on means mounted, off means not; flipping it mounts or unmounts at once
+        let mount_ctl = if busy {
+            Icon::new(L::LoaderCircle).size(px(16.)).text_color(p.text_tertiary).into_any_element()
+        } else {
+            crate::settings_view::switch(("cloud-edit-mounted", 0usize), &p, mounted, {
+                let n = self.folder.name.clone();
+                move |_, cx| {
+                    if mounted {
+                        cloud::unmount(&n, cx)
+                    } else {
+                        cloud::mount(&n, None, cx)
+                    }
+                }
+            })
+        };
+
+        // the cache mode: the dropdown shows the chosen one, the line under it says what
+        // the mode does — every option carries its line in a tooltip
         let choice_row = v_flex()
             .gap_1()
             .child(div().text_xs().text_color(p.text_secondary).child(t!("File cache")))
-            .child(radios);
+            .child(self.vfs_select(cx, &p))
+            .child(div().text_xs().text_color(p.text_secondary).child(vfs_help(VFS[self.vfs])));
 
         // when the folder mounts by itself: nothing, with rfiles, or at system start
         // through a systemd user service
-        let mut auto_radios = v_flex().gap_2();
-        for (ai, (label, desc)) in auto_choices().into_iter().enumerate() {
-            auto_radios = auto_radios.child(self.radio_row(ai, 1, crate::i18n::t(label).into(), crate::i18n::t(desc).into(), self.auto == ai, &p, cx));
-        }
         let auto_row = v_flex()
             .gap_1()
             .child(div().text_xs().text_color(p.text_secondary).child(t!("Auto mount")))
-            .child(auto_radios);
+            .child(self.auto_select(cx, &p))
+            .child(div().text_xs().text_color(p.text_secondary).child(crate::i18n::t(auto_choices()[self.auto].1)));
 
         let body = v_flex()
             .flex_1()
             .min_h_0()
             .p_5()
             .gap_3()
-            .child(div().text_sm().text_color(p.text_secondary).child(where_))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(div().flex_1().text_sm().child(t!("Mount")))
+                    .child(mount_ctl),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_overflow(crate::theme::ellipsis())
+                            .text_sm()
+                            .text_color(p.text_secondary)
+                            .child(where_),
+                    )
+                    .child(move_btn),
+            )
             .child(choice_row)
-            .child(auto_row)
-            .child(self.check_row(0, t!("Show in the sidebar").into(), self.show_in, &p, cx));
+            .child(auto_row);
 
         let footer = h_flex()
             .px_5()
@@ -278,21 +328,11 @@ impl Render for EditView {
                     window.remove_window();
                 }
             }))
-            .child(
-                TitleBar::new()
-                    .h(px(44.))
-                    .bg(p.titlebar_bg)
-                    .child(
-                        div()
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(Icon::new(L::Cloud).size(px(16.)).text_color(p.text_secondary))
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title)),
-                    ),
-            )
             .child(body)
             .child(footer)
+            // the open dropdown, painted on top: the cache and auto-mount fields are
+            // select boxes, and their panels are this window's job to paint (as the
+            // Add cloud folder window's are)
+            .children(crate::select_box::current(window, cx))
     }
 }

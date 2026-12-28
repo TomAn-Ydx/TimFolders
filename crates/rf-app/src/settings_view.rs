@@ -3057,10 +3057,6 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     let n = shown.clone();
                     move |window, cx| crate::cloud_edit::open(&n, window, cx)
                 }))
-                .child(button(("cloud-move", i), p, t!("Move…"), {
-                    let n = shown.clone();
-                    move |_, cx| cloud_move_dialog(&n, cx)
-                }))
                 .child(icon_button(("cloud-del", i), p, L::Trash, t!("Remove"), {
                     let n = shown.clone();
                     move |window, cx| cloud::confirm_remove(&n, window, cx)
@@ -3105,29 +3101,6 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             .child(tools)
             .into_any_element(),
     ]
-}
-
-/// The desktop's folder dialog for a new mount point, then the move itself (the mount
-/// follows, and remounts where it ran).
-fn cloud_move_dialog(name: &str, cx: &mut App) {
-    let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
-    let title = t!("New place for the mount").to_string();
-    // the chooser opens where the mount is now
-    let initial = cx
-        .global::<crate::settings::Settings>()
-        .cloud_folders
-        .iter()
-        .find(|f| f.name == name)
-        .map(|f| f.mount_point.clone());
-    rf_linux::sta::run(move |owner| {
-        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder { initial: initial.as_deref() }));
-    });
-    let name = name.to_string();
-    cx.spawn(async move |cx| {
-        let Ok(Some(dir)) = rx.await else { return };
-        let _ = cx.update(|cx| crate::cloud::move_mount_point(&name, dir, cx));
-    })
-    .detach();
 }
 
 fn dev(p: &Palette, s: &Settings) -> Vec<AnyElement> {
