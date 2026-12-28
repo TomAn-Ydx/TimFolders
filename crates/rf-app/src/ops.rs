@@ -186,10 +186,13 @@ impl FolderView {
     /// Files' "Rotate left / right" on the selected images (JPEG: orientation tag only, others
     /// rotated losslessly through WIC). The list reloads; new thumbnails follow the new mtime.
     pub fn rotate_selection(&mut self, clockwise: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // (the selection's own kinds come from the cached entries, so the archive check never
+        // stats a path — see `split_knowing`)
         let paths: Vec<PathBuf> = self
-            .selection_paths()
+            .selection_with_kind()
             .into_iter()
-            .filter(|p| rf_linux::rotate::can_rotate(p) && crate::archive_view::split(p).is_none())
+            .filter(|(p, is_dir)| rf_linux::rotate::can_rotate(p) && crate::archive_view::split_knowing(p, *is_dir).is_none())
+            .map(|(p, _)| p)
             .collect();
         if paths.is_empty() {
             return;

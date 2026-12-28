@@ -573,14 +573,27 @@ const CURATED: &[(&str, &str)] = &[
 fn rc_abandon(name: &str) {
     *CANCEL.lock().unwrap() = None;
     if let Some(d) = RC.lock().unwrap().take() {
-        rf_linux::rclone::rc_delete(d.port(), name);
+        let name = name.to_string();
+        // rclone's reply can wait on its HTTP socket and shutdown waits on the child: never
+        // on the UI thread, where a click on Cancel would freeze the window
+        let _ = std::thread::Builder::new()
+            .name("rclone-cleanup".into())
+            .spawn(move || {
+                rf_linux::rclone::rc_delete(d.port(), &name);
+                drop(d);
+            });
     }
 }
 
 /// Ends the wizard keeping the finished account: only the server goes.
 fn rc_stop() {
     *CANCEL.lock().unwrap() = None;
-    drop(RC.lock().unwrap().take());
+    if let Some(d) = RC.lock().unwrap().take() {
+        // killing and reaping rclone can wait on a busy setup server: do it off the UI thread
+        let _ = std::thread::Builder::new()
+            .name("rclone-stop".into())
+            .spawn(move || drop(d));
+    }
 }
 
 /// Sets up a new rclone account inside the app: a short-lived `rclone rcd` hosts

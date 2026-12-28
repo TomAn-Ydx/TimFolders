@@ -7802,5 +7802,10 @@
   "id": "8f5f48a3",
   "en": "The account is saved in rclone's configuration and stays after rfiles closes.",
   "new": true
+ },
+ {
+  "id": "bd79b37d",
+  "en": "Saving…",
+  "new": true
  }
 ]

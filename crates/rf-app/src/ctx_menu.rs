@@ -137,6 +137,20 @@ impl FolderView {
         let target_dir = if single_dir { items[0].clone() } else { dir.to_path_buf() };
         let prefs = cx.global::<crate::settings::Settings>();
         let (mp, show_flatten) = (prefs.menu.clone(), prefs.show_flatten);
+        // The selection's kinds (folder or file), from the cached entries. The archive checks
+        // below go through these so they never `stat` a selected path: the list was read while
+        // the folder was reachable, and a mount can go away afterwards, where a single `stat`
+        // of the offline share waits for its timeout (see `split_knowing`).
+        let sel_kinds = self.selection_with_kind();
+        let kind_of: std::collections::HashMap<&std::path::Path, bool> = sel_kinds.iter().map(|(p, k)| (p.as_path(), *k)).collect();
+        let split_item = |p: &std::path::Path| match kind_of.get(p) {
+            Some(&k) => crate::archive_view::split_knowing(p, k),
+            None => crate::archive_view::split(p),
+        };
+        let split_inside_item = |p: &std::path::Path| match kind_of.get(p) {
+            Some(&k) => crate::archive_view::split_inside_knowing(p, k),
+            None => crate::archive_view::split_inside(p),
+        };
         let mut v: Vec<Item> = Vec::new();
 
         v.push(Item::action(t!("Open"), icon(L::SquareArrowOutUpRight), act(me, |v, _, cx| v.open_selected(cx))).hint("Enter"));
@@ -165,7 +179,7 @@ impl FolderView {
         // a disk image: attach it as a drive (opening it shows it as an archive)
         if mp.mount && items.len() == 1 && rf_linux::udisks::is_disk_image(&items[0]) 
             // (not one inside another archive; an image itself splits as its own root)
-            && !crate::archive_view::split_inside(&items[0]).is_some_and(|(_, inner)| !inner.as_os_str().is_empty())
+            && !split_inside_item(&items[0]).is_some_and(|(_, inner)| !inner.as_os_str().is_empty())
         {
             let img = items[0].clone();
             v.push(Item::action(t!("Mount"), icon(L::HardDrive), act(me, move |v, _, cx| v.mount_image(img.clone(), cx))));
@@ -264,12 +278,12 @@ impl FolderView {
             v.push(Item::action(t!("Flatten folder"), icon(L::FolderTree), act(me, move |v, w, cx| v.flatten_folder(d.clone(), w, cx))));
         }
         // type-specific actions (Files: rotate, set as background, install font)
-        if mp.rotate && !items.is_empty() && items.iter().all(|p| rf_linux::rotate::can_rotate(p) && crate::archive_view::split(p).is_none()) {
+        if mp.rotate && !items.is_empty() && items.iter().all(|p| rf_linux::rotate::can_rotate(p) && split_item(p).is_none()) {
             v.push(Item::action(t!("Rotate right"), icon(L::RotateCw), act(me, |v, w, cx| v.rotate_selection(true, w, cx))));
             v.push(Item::action(t!("Rotate left"), icon(L::RotateCcw), act(me, |v, w, cx| v.rotate_selection(false, w, cx))));
         }
         // only where the desktop's portal can set wallpapers (KDE Plasma, GNOME)
-        if mp.wallpaper && items.len() == 1 && rf_linux::fileactions::is_image(&items[0]) && crate::archive_view::split(&items[0]).is_none() && rf_linux::fileactions::can_set_wallpaper() {
+        if mp.wallpaper && items.len() == 1 && rf_linux::fileactions::is_image(&items[0]) && split_item(&items[0]).is_none() && rf_linux::fileactions::can_set_wallpaper() {
             let p = items[0].clone();
             v.push(Item::action(t!("Set as desktop background"), icon(L::Monitor), move |_, cx| {
                 let p = p.clone();
@@ -279,7 +293,7 @@ impl FolderView {
                 }, None);
             }));
         }
-        if mp.font && !items.is_empty() && items.iter().all(|p| rf_linux::fileactions::is_font(p) && crate::archive_view::split(p).is_none()) {
+        if mp.font && !items.is_empty() && items.iter().all(|p| rf_linux::fileactions::is_font(p) && split_item(p).is_none()) {
             let fonts = items.to_vec();
             v.push(Item::action(t!("Install font"), icon(L::Type), move |w, cx| {
                 let fonts = fonts.clone();
@@ -322,11 +336,11 @@ impl FolderView {
                 .collect(),
             ));
         }
-        if mp.compress && !items.is_empty() && items.iter().all(|p| rf_archive::is_supported(p) && crate::archive_view::split_inside(p).is_none()) {
+        if mp.compress && !items.is_empty() && items.iter().all(|p| rf_archive::is_supported(p) && split_inside_item(p).is_none()) {
             v.push(Item::sub(t!("Extract"), icon(L::FolderOutput), extract_items(items)));
         }
         // the converter's rows (pictures, archives, text and documents, PDF pages, tables, audio), each file beside itself
-        if items.iter().all(|p| crate::archive_view::split_inside(p).is_none())
+        if items.iter().all(|p| split_inside_item(p).is_none())
             && let Some(rows) = convert_rows(items, mp.compress, mp.convert)
         {
             v.push(Item::sub(t!("Convert"), icon(L::Replace), rows));
@@ -339,7 +353,7 @@ impl FolderView {
             v.push(Item::action(t!("Add to shelf"), icon(L::Inbox), act(me, move |_, _, cx| cx.emit(FolderEvent::AddToShelf(shelf_items.clone())))).hint("Ctrl+Shift+S"));
         }
         // lowercase, kebab-case… right away, for one item or many
-        if mp.change_case && !items.is_empty() && items.iter().all(|p| crate::archive_view::split_inside(p).is_none()) {
+        if mp.change_case && !items.is_empty() && items.iter().all(|p| split_inside_item(p).is_none()) {
             let case_items = rf_core::rename::CaseKind::ALL
                 .into_iter()
                 .map(|k| {
@@ -372,7 +386,7 @@ impl FolderView {
         }
         // the user's actions (Dolphin service menus, Nautilus scripts), filled in once read;
         // dropped when none apply
-        if mp.actions && crate::archive_view::split_inside(&items[0]).is_none_or(|(_, inner)| inner.as_os_str().is_empty()) {
+        if mp.actions && split_inside_item(&items[0]).is_none_or(|(_, inner)| inner.as_os_str().is_empty()) {
             v.push(Item::Sub { label: t!("Actions").into(), icon: icon(L::Zap), items: Sub::Pending { key: "more", fallback: None } });
         }
         if single_dir && mp.terminal {

@@ -284,8 +284,20 @@ pub fn ask_password(archive: PathBuf, wrong: bool, window: &mut gpui_kit::Window
 }
 
 /// Whether some component of `p` is named like an archive (no disk access).
+/// Whether a path component is named like a browsable archive. Purely lexical (no disk
+/// access): safe on the UI thread and a fast negative for `split`.
+fn is_browsable_name(p: &Path) -> bool {
+    let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    [".zip", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2", ".tbz", ".jar", ".apk", ".nupkg", ".vsix", ".rar", ".iso"]
+        .iter()
+        .any(|s| n.ends_with(s))
+        || n.ends_with(".001")
+}
+
+/// Whether any component is named like an archive. Purely lexical: no stat, even for a split
+/// archive's `.001` name (a `stat` of an offline share's automount point can block).
 pub fn is_browsable_path(p: &Path) -> bool {
-    p.ancestors().any(is_browsable)
+    p.ancestors().any(is_browsable_name)
 }
 
 /// The archive file a place inside an archive is in, from the names alone (the command bar asks it on every frame): the
@@ -340,6 +352,48 @@ pub fn split(path: &Path) -> Option<(PathBuf, PathBuf)> {
         }
     }
     None
+}
+
+/// [`split`] for a path whose kind the caller already knows — the cached `Entry` kind of the
+/// list it came from. `is_dir` follows symlinks exactly as `Entry::is_dir` (and `Path::is_dir`)
+/// does, so the answer is the same except for one rarity noted below.
+///
+/// The point is to skip the `stat`s of `path` itself: a caller drawing on the UI thread (the
+/// context menu, the preview pane, every frame for the latter) must not `stat` a path that may
+/// sit on an offline or slow mount, where even one `stat` waits for the mount to time out. An
+/// ancestor above `path` that is named like an archive is still checked (its kind is not known
+/// here), but those are the archive file the path is inside, on the disk that is already being
+/// read.
+///
+/// The one difference from [`split`]: a broken symlink or other special file *named like an
+/// archive* counts as "not a directory" in an `Entry` kind but is not a regular file, so
+/// [`split`] would give `None` for it while this gives the archive root. That is accepted to
+/// keep the `stat` off the UI thread; [`split_inside`] is unaffected (the archive root has an
+/// empty inner path, which [`split_inside`] filters to `None` either way).
+pub fn split_knowing(path: &Path, is_dir: bool) -> Option<(PathBuf, PathBuf)> {
+    if !is_browsable_path(path) || is_dir {
+        return None;
+    }
+    // `path` is not a directory. Named like an archive itself, it is the split root (empty
+    // inner path) with no `stat`; otherwise walk the ancestors as [`split`] does.
+    if is_browsable(path) {
+        return Some((path.to_path_buf(), PathBuf::new()));
+    }
+    for a in path.ancestors() {
+        if a.as_os_str().len() <= 3 {
+            break;
+        }
+        if is_browsable(a) && a.is_file() {
+            let inner = path.strip_prefix(a).ok()?.to_path_buf();
+            return Some((a.to_path_buf(), inner));
+        }
+    }
+    None
+}
+
+/// [`split_inside`] for a path whose kind the caller knows (see [`split_knowing`]).
+pub fn split_inside_knowing(path: &Path, is_dir: bool) -> Option<(PathBuf, PathBuf)> {
+    split_knowing(path, is_dir).filter(|(_, inner)| !inner.as_os_str().is_empty())
 }
 
 type Listing = Arc<Vec<rf_archive::ArchiveEntry>>;
@@ -639,16 +693,20 @@ const LOOK_FOLLOW_MAX: u64 = 64 << 20;
 pub fn look_send(path: PathBuf, size: u64, follow: bool) {
     use crate::look::ipc::{Msg, send};
     let msg = move |p: PathBuf| if follow { Msg::Follow(p) } else { Msg::Toggle(p) };
-    if path.exists() || split(&path).is_none() {
+    if !is_browsable_path(&path) {
         send(msg(path), !follow);
         return;
     }
-    if follow && size > LOOK_FOLLOW_MAX {
-        return;
-    }
+    // Archive-like path: a plain file by that name is sent straight away; an item inside an
+    // archive is extracted first. The disk check runs on the worker thread so a slow/offline
+    // mount cannot stall the UI thread (this is called while rendering the preview follow).
     std::thread::spawn(move || {
-        if let Some(real) = real_copy(&path) {
-            send(msg(real), !follow);
+        if path.exists() || split(&path).is_none() {
+            send(msg(path), !follow);
+        } else if !(follow && size > LOOK_FOLLOW_MAX) {
+            if let Some(real) = real_copy(&path) {
+                send(msg(real), !follow);
+            }
         }
     });
 }
@@ -708,6 +766,59 @@ mod tests {
         assert!(split(&zip).is_some_and(|(_, inner)| inner.as_os_str().is_empty()), "the root still splits");
         assert_eq!(split_inside(&zip), None);
         assert_eq!(split_inside(&zip.join("a.txt")), Some((zip.clone(), PathBuf::from("a.txt"))));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The kind-aware split gives the same answer as the plain one for a path whose kind the
+    /// caller knows (the cached entry kind), so a caller drawing on the UI thread can skip the
+    /// `stat` of the path itself. Also pins the one accepted difference (a broken symlink named
+    /// like an archive — see [`split_knowing`]).
+    #[test]
+    fn the_kind_aware_split_matches_the_plain_one() {
+        let dir = std::env::temp_dir().join(format!("rf-av-knowing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // a real (empty) archive file
+        let zip = dir.join("pack.zip");
+        let mut eocd = b"PK\x05\x06".to_vec();
+        eocd.resize(22, 0);
+        std::fs::write(&zip, eocd).unwrap();
+        // a plain folder only *named* like an archive
+        let folder = dir.join("docs.zip");
+        std::fs::create_dir_all(&folder).unwrap();
+        // a plain file, outside any archive
+        let plain = dir.join("note.txt");
+        std::fs::write(&plain, b"hi").unwrap();
+
+        // the archive file: the caller knows it is not a directory, so it splits as its own root
+        assert_eq!(split_knowing(&zip, false), Some((zip.clone(), PathBuf::new())));
+        assert_eq!(split_knowing(&zip, false), split(&zip));
+        // the folder named like an archive: the kind says directory, so it is never an archive
+        assert_eq!(split_knowing(&folder, true), None);
+        assert_eq!(split_knowing(&folder, true), split(&folder));
+        // a plain file: nothing to stat, `None` either way
+        assert_eq!(split_knowing(&plain, false), None);
+        assert_eq!(split_knowing(&plain, false), split(&plain));
+        // an item inside the archive: the kind is about the item (a file); the archive ancestor
+        // is still found, and `split_inside` keeps it (its inner path is not empty)
+        let member = zip.join("a.txt");
+        assert_eq!(split_inside_knowing(&member, false), split_inside(&member));
+        assert!(split_inside_knowing(&member, false).is_some());
+        // the archive root itself is dropped by `split_inside` (empty inner), as for a known file
+        assert_eq!(split_inside_knowing(&zip, false), None);
+
+        // the accepted difference: a broken symlink named like an archive is "not a directory"
+        // in an entry kind but is not a regular file, so `split` gives `None` while the
+        // kind-aware one gives the archive root.
+        #[cfg(unix)]
+        {
+            let broken = dir.join("gone.zip");
+            std::os::unix::fs::symlink("nowhere-at-all", &broken).unwrap();
+            assert_eq!(split(&broken), None);
+            assert_eq!(split_knowing(&broken, false), Some((broken.clone(), PathBuf::new())));
+            std::fs::remove_file(&broken).unwrap();
+        }
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

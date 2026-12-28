@@ -145,12 +145,46 @@ impl ConflictView {
                 crate::prompt::Button::new(t!("OK"), crate::prompt::Kind::Primary, move |typed, window, cx| {
                     let typed = typed.unwrap_or_default().trim().to_string();
                     rf_core::rename::validate(&typed).map_err(|e| crate::i18n::td(&e.to_string()))?;
-                    if std::fs::symlink_metadata(dir.join(&typed)).is_ok() {
-                        return Err(t!("An item with this name already exists. Try another name.").to_string());
+                    // a check already running (Enter pressed twice): ignore the second press
+                    if crate::prompt::current(window, cx).is_some_and(|d| d.read(cx).is_busy()) {
+                        return Ok(());
                     }
-                    let _ = me.update(cx, |v, cx| v.answer(Some(vec![Resolve::As(typed)]), window, cx));
+                    // The existence check can block on an offline/slow mount: run it on the
+                    // background executor while the dialog says it is checking.
+                    if let Some(dlg) = crate::prompt::current(window, cx) {
+                        dlg.update(cx, |v, cx| {
+                            v.start(&t!("Checking…"));
+                            cx.notify();
+                        });
+                    }
+                    let dir = dir.clone();
+                    let handle = window.window_handle();
+                    let task = cx.background_executor().spawn({
+                        let (dir, typed) = (dir.clone(), typed.clone());
+                        async move { std::fs::symlink_metadata(dir.join(&typed)).is_ok() }
+                    });
+                    let me = me.clone();
+                    cx.spawn(async move |cx| {
+                        let taken = task.await;
+                        let _ = cx.update_window(handle, |_, window, cx| {
+                            if taken {
+                                if let Some(dlg) = crate::prompt::current(window, cx) {
+                                    dlg.update(cx, |v, cx| {
+                                        v.failed(&t!("An item with this name already exists. Try another name."));
+                                        cx.notify();
+                                    });
+                                }
+                            } else if crate::prompt::current(window, cx).is_some() {
+                                // the prompt is still open (Cancel while checking leaves it closed)
+                                crate::prompt::close(window, cx);
+                                let _ = me.update(cx, |v, cx| v.answer(Some(vec![Resolve::As(typed)]), window, cx));
+                            }
+                        });
+                    })
+                    .detach();
                     Ok(())
-                }),
+                })
+                .keep_open(),
                 crate::prompt::Button::cancel(),
             ],
             window,

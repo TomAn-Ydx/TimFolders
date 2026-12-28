@@ -282,6 +282,12 @@ struct Loaded {
     apps: Vec<(String, String)>,
     /// Where a symbolic link points (resolved against its folder).
     link_to: Option<String>,
+    /// A folder's icon-theme names (its `.directory` entry and well-known names), read on the
+    /// background thread with the rest of the load so drawing never touches the folder.
+    icon_names: Option<Vec<String>>,
+    /// The machine's host name (for the share address), read on the background thread with the
+    /// rest of the load so drawing never touches `/proc`.
+    hostname: String,
 }
 
 pub struct PropsView {
@@ -296,6 +302,8 @@ pub struct PropsView {
     icon_key: Option<String>,
     page: Page,
     info: Option<Result<Info, String>>,
+    /// Folder icon names read during load (None for files).
+    icon_names: Option<Vec<String>>,
     folder: Option<Option<rf_linux::foldersize::FolderSize>>,
     totals: Option<Totals>,
     media: Vec<(&'static str, String)>,
@@ -310,6 +318,8 @@ pub struct PropsView {
     /// Apps for "Opens with" (see `Loaded::apps`).
     apps: Vec<(String, String)>,
     link_to: Option<String>,
+    /// The machine's host name, read on the background load (see `Loaded::hostname`).
+    hostname: String,
     hash: Option<Entity<crate::hash_panel::HashPanel>>,
     share: ShareEdit,
     error: Option<SharedString>,
@@ -371,6 +381,7 @@ impl PropsView {
             icon_key: None,
             page: Page::General,
             info: None,
+            icon_names: None,
             folder: None,
             totals: None,
             media: Vec::new(),
@@ -382,6 +393,7 @@ impl PropsView {
             pe: None,
             apps: Vec::new(),
             link_to: None,
+            hostname: String::new(),
             hash: None,
             share: ShareEdit::default(),
             error: None,
@@ -411,9 +423,16 @@ impl PropsView {
         if let Some(p) = &self.pending_icon {
             return (vec![p.name.clone()], L::Folder);
         }
+        let is_dir = self.icon_names.is_some()
+            || self.info.as_ref().is_some_and(|i| i.as_ref().is_ok_and(|i| i.is_dir));
         match (&self.drive, self.single()) {
             (Some(_), _) => (vec!["drive-harddisk".to_string()], L::HardDrive),
-            (None, Some(path)) if path.is_dir() => (rf_linux::xdg_icons::directory_icon_names(path), L::Folder),
+            (None, Some(path)) if is_dir => (
+                self.icon_names
+                    .clone()
+                    .unwrap_or_else(|| rf_linux::xdg_icons::cached_directory_icon_names(path)),
+                L::Folder,
+            ),
             (None, Some(path)) => {
                 let ext = ext_of(path);
                 let cat = crate::icons::category_for_ext(&ext);
@@ -445,6 +464,8 @@ impl PropsView {
                         v.start_details(i.is_dir, cx);
                     }
                     v.info = l.info;
+                    v.icon_names = l.icon_names;
+                    v.hostname = l.hostname;
                     cx.notify();
                 });
             })
@@ -579,9 +600,10 @@ impl PropsView {
     /// A picture the picker chose and that is not on disk yet: once written, the folder's
     /// `.directory` entry matches the choice and it is no longer pending.
     fn icon_staged(&self) -> bool {
-        self.pending_icon
-            .as_ref()
-            .is_some_and(|p| rf_linux::xdg_icons::directory_entry(&self.paths[0]).as_deref() != Some(p.name.as_str()))
+        self.pending_icon.as_ref().is_some_and(|p| {
+            // only the cache: the folder was read with the background load (and after a write)
+            rf_linux::xdg_icons::cached_directory_entry(&self.paths[0]).flatten().as_deref() != Some(p.name.as_str())
+        })
     }
 
     /// Reads whether the folder is shared (the Sharing page opened).
@@ -663,6 +685,9 @@ impl PropsView {
         let recurse = self.recurse;
         let paths = self.paths.clone();
         let cancel = self.cancel.clone();
+        // the picture the icon picker chose: written on this worker (a `.directory` write on a
+        // network folder would otherwise freeze the window), not back on the UI thread
+        let icon_name = self.pending_icon.as_ref().map(|p| p.name.clone());
         self.busy = true;
         self.error = None;
         let task = cx.background_spawn(async move {
@@ -701,14 +726,24 @@ impl PropsView {
                 }
                 shared = Some(new);
             }
-            Ok::<_, String>((paths, renamed, shared))
+            // the picture the icon picker chose goes down here, on this worker: a `.directory`
+            // write on a network folder would otherwise freeze the window. A failure is not fatal
+            // (the rest already landed); it is reported back and shown as an error.
+            let mut icon_err = None;
+            if let Some(name) = &icon_name {
+                if let Err(e) = rf_linux::xdg_icons::write_directory_icon(&paths[0], name) {
+                    log::warn!("write .directory: {e}");
+                    icon_err = Some(e.to_string());
+                }
+            }
+            Ok::<_, String>((paths, renamed, shared, icon_err))
         });
         cx.spawn_in(window, async move |this, cx| {
             let r = task.await;
             let _ = this.update_in(cx, |v, window, cx| {
                 v.busy = false;
                 match r {
-                    Ok((paths, renamed, shared)) => {
+                    Ok((paths, renamed, shared, icon_err)) => {
                         if let Some(s) = shared {
                             v.share.load = ShareLoad::Ready(s);
                         }
@@ -719,16 +754,16 @@ impl PropsView {
                         let groups = v.groups.clone();
                         v.perm.commit(&groups);
                         v.recurse = false;
-                        // the picture the icon picker chose goes down now — this is the
-                        // moment Apply or OK was pressed, and the file list and every
-                        // window pick the new picture up from here; Cancel never gets here
-                        if let Some(p) = &v.pending_icon {
-                            match rf_linux::xdg_icons::write_directory_icon(&v.paths[0], &p.name) {
-                                Ok(()) => crate::folder_view::refresh_windows(cx),
-                                Err(e) => {
-                                    log::warn!("write .directory: {e}");
-                                    v.error = Some(e.to_string().into());
-                                }
+                        // the picture the icon picker chose was written on the worker (a
+                        // `.directory` write on a network folder must not freeze the window):
+                        // refresh the cached names and the windows that draw it. This is the
+                        // moment Apply or OK was pressed; Cancel never gets here.
+                        if v.pending_icon.is_some() {
+                            if let Some(m) = icon_err {
+                                v.error = Some(m.into());
+                            } else {
+                                v.icon_names = Some(rf_linux::xdg_icons::cached_directory_icon_names(&v.paths[0]));
+                                crate::folder_view::refresh_windows(cx);
                             }
                         }
                         if close {
@@ -990,10 +1025,9 @@ impl PropsView {
                     rows.push(check_row(p, "share-write", t!("Others can add, change and delete files"), Some(e.writable), flip(|s| s.writable = !s.writable)));
                     rows.push(check_row(p, "share-guest", t!("Allow guests (no password)"), Some(e.guest), flip(|s| s.guest = !s.guest)));
                 }
-                // where others find it, once shared
+                // where others find it, once shared (the host name came with the background load)
                 if let Some(s) = cur.as_ref().filter(|_| e.on) {
-                    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).unwrap_or_default();
-                    let addr = format!("smb://{host}/{}", s.name);
+                    let addr = format!("smb://{}/{}", self.hostname, s.name);
                     let copy = link_button(p, "share-copy", if e.copied { L::Check } else { L::Copy }, t!("Copy")).on_click(cx.listener({
                         let addr = addr.clone();
                         move |v, _, _, cx| {
@@ -1239,6 +1273,8 @@ fn load_one(p: &Path) -> Loaded {
         l.drive = rf_linux::drives::list_drives().into_iter().find(|d| d.root == p);
     }
     if is_dir {
+        // read `.directory` and the well-known folder names here, off the UI thread
+        l.icon_names = Some(rf_linux::xdg_icons::directory_icon_names(p));
     }
     if is_file {
         if is_pe(p) {
@@ -1247,6 +1283,8 @@ fn load_one(p: &Path) -> Loaded {
     }
     l.perms = perms::read(p).ok();
     l.info = Some(info);
+    // the host name for the share address: a tiny /proc read, kept off the UI thread with the rest
+    l.hostname = std::fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).unwrap_or_default();
     l
 }
 
@@ -1432,7 +1470,10 @@ impl Render for PropsView {
             }
         };
         // a folder's picture can be changed: its icon wears the hand cursor and opens the picker
-        let pickable = self.drive.is_none() && self.paths.len() == 1 && self.paths[0].is_dir();
+        let pickable = self.drive.is_none()
+            && self.paths.len() == 1
+            && (self.icon_names.is_some()
+                || self.info.as_ref().is_some_and(|i| i.as_ref().is_ok_and(|i| i.is_dir)));
         let name: AnyElement = match (&self.name, &self.drive) {
             (_, Some(d)) => div().flex_1().min_w_0().truncate().text_base().font_weight(FontWeight::SEMIBOLD).child(d.display_name()).into_any_element(),
             (Some(n), None) => text_field(&p, n),
@@ -1461,7 +1502,11 @@ impl Render for PropsView {
                         let path = self.paths[0].clone();
                         // what is already staged wins over what is on disk: reopening the
                         // picker shows the current choice, not the old picture
-                        let cur = self.pending_icon.as_ref().map(|p| p.name.clone()).or_else(|| rf_linux::xdg_icons::directory_entry(&path));
+                        let cur = self
+                            .pending_icon
+                            .as_ref()
+                            .map(|p| p.name.clone())
+                            .or_else(|| rf_linux::xdg_icons::cached_directory_entry(&path).flatten());
                         // the picker wears this window's own picture, as this window does
                         let (icon_names, icon_glyph) = self.window_icon();
                         let me = cx.entity();

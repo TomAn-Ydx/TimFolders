@@ -254,7 +254,8 @@ impl TerminalPane {
     /// Moves the shell to `dir` (the file list went there), when it's idle and not there
     /// already. The line typed so far is cleared first (Ctrl+E, Ctrl+U), as Dolphin does.
     pub fn follow(&mut self, dir: &Path) {
-        if self.exited || self.on_host || !dir.is_dir() {
+        // no stat on the UI thread: a browsable archive path is virtual, not a folder to cd into
+        if self.exited || self.on_host || crate::archive_view::is_browsable_path(dir) {
             return;
         }
         if self.cwd.as_deref() == Some(dir) || self.pending_cd.as_deref() == Some(dir) || !self.idle() {
@@ -305,6 +306,10 @@ impl TerminalPane {
         if self.on_host {
             return;
         }
+        // (kept on the UI thread on purpose: `/proc/<pid>/cwd` is a procfs readlink — an
+        // in-kernel syscall that never touches a disk and cannot block the way a network or
+        // archive path can — so there is nothing to offload, and a round trip to a worker
+        // would only add latency and a way to reorder the `cd` events below.)
         let Ok(now) = std::fs::read_link(format!("/proc/{}/cwd", self.shell_pid)) else { return };
         if self.cwd.as_deref() == Some(now.as_path()) {
             return;

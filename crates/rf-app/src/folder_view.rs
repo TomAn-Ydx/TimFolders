@@ -683,6 +683,8 @@ pub struct FolderView {
     watch_gen: u64,
     load_started: Instant,
     _load_task: Option<Task<()>>,
+    /// Reads this folder's `.directory` off the UI thread for the tab/window icon.
+    _icon_task: Option<Task<()>>,
     scroll: UniformListScrollHandle,
     /// A drag held near the list's top or bottom edge: the scroll's speed (px a frame, negative
     /// up) and when a drag event last said so. See [`FolderView::drag_near_edge`].
@@ -928,6 +930,7 @@ impl FolderView {
             watch_gen: 0,
             load_started: Instant::now(),
             _load_task: None,
+            _icon_task: None,
             scroll: UniformListScrollHandle::new(),
             drag_edge: None,
             focus: cx.focus_handle(),
@@ -1073,15 +1076,13 @@ impl FolderView {
     pub fn theme_icon_names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         if let Location::Path(p) = self.location() {
-            if let Some(custom) = rf_linux::xdg_icons::directory_entry(p) {
-                names.push(custom);
-            }
             // a plain folder wears the picture the file list draws for it: the well-known
             // folder it is (Pictures, Downloads, the trash, …) before the plain folder —
             // theme_icon() only knows the plain one. The kind-of-place cases below
-            // (network, archive, the root) have no such names.
+            // (network, archive, the root) have no such names. Only the cache is read here;
+            // `prefetch_directory_icon` fills it off the UI thread and repaints.
             if rf_linux::network::server_root(p).is_none() && !crate::archive_view::is_browsable_path(p) && p.parent().is_some() {
-                names.extend(rf_linux::xdg_icons::directory_icon_names(p));
+                names.extend(rf_linux::xdg_icons::cached_directory_icon_names(p));
                 names.dedup();
                 return names;
             }
@@ -1898,10 +1899,10 @@ impl FolderView {
         }
         let Some(path) = self.location().path().map(|p| p.to_path_buf()) else { return };
         let (tx, mut rx) = mpsc::unbounded::<Option<Vec<(String, Option<Entry>)>>>();
-        // a plain folder is patched with what changed; inside an archive it is listed again
-        let patchable = crate::archive_view::split(&path).is_none();
         // Opening the directory handle can block (offline network share): do it off the UI thread.
         let setup = cx.background_spawn(async move {
+            // a plain folder is patched with what changed; inside an archive it is listed again
+            let patchable = crate::archive_view::split(&path).is_none();
             // an fstab share away from its network: watching would only start another mount
             // attempt that times out (the listing already said why it's empty)
             if rf_linux::drives::unreachable_share(&path, std::time::Duration::from_millis(1500)).is_some() {
@@ -1953,7 +1954,28 @@ impl FolderView {
         self.selected.len() == 1 && self.selected.iter().all(|&i| self.entries[i as usize].is_dir())
     }
 
+    /// Reads the current folder's `.directory` on a worker for the tab strip and window icon;
+    /// drawing only ever consults the cache.
+    fn prefetch_directory_icon(&mut self, cx: &mut Context<Self>) {
+        self._icon_task = None;
+        let Some(path) = self.location().path().map(|p| p.to_path_buf()) else { return };
+        if rf_linux::xdg_icons::cached_directory_entry(&path).is_some() {
+            return;
+        }
+        let work = cx.background_spawn(async move { rf_linux::xdg_icons::directory_entry(&path) });
+        self._icon_task = Some(cx.spawn(async move |this, cx| {
+            work.await;
+            let _ = this.update(cx, |_, cx| {
+                cx.notify();
+                cx.refresh_windows();
+            });
+        }));
+    }
+
     fn load_inner(&mut self, soft: bool, cx: &mut Context<Self>) {
+        if !soft {
+            self.prefetch_directory_icon(cx);
+        }
         // What a side column remembers of this folder is out of date once it is listed (and
         // changed) here: it is read again when it becomes a side column
         if let Some(d) = self.current_dir() {
@@ -4602,12 +4624,21 @@ impl FolderView {
         let me = cx.entity().downgrade();
         el.on_drag(ExternalPaths(smallvec::smallvec![path]), move |p: &ExternalPaths, _, window, cx| {
             let anchor = p.paths()[0].clone();
-            // the whole selection when the row is in it, else just the row
-            let items = me
+            // the whole selection when the row is in it, else just the row; whether each is a
+            // folder comes from the cached listing, never a stat on the drag path
+            let (items, dirs): (Vec<PathBuf>, Vec<bool>) = me
                 .upgrade()
-                .map(|v| v.read(cx).selection_paths())
-                .filter(|sel| sel.contains(&anchor))
-                .unwrap_or_else(|| vec![anchor.clone()]);
+                .map(|v| {
+                    let v = v.read(cx);
+                    let sel = v.selection_with_kind();
+                    if sel.iter().any(|(p, _)| p == &anchor) {
+                        sel.into_iter().unzip()
+                    } else {
+                        let is_dir = v.entries.get(ei as usize).is_some_and(|e| e.is_dir());
+                        (vec![anchor.clone()], vec![is_dir])
+                    }
+                })
+                .unwrap_or_else(|| (vec![anchor.clone()], vec![false]));
             let count = items.len();
             // the ghost carries the item's own picture and name, snapshotted from this view;
             // a selection's ghost is a grid of the items' icons instead (no name)
@@ -4631,7 +4662,7 @@ impl FolderView {
             // keep a snapshot so `file_drag::refresh` can recompose the picture when the
             // action badge toggles; the hand-over to the desktop always carries the current
             // picture
-            crate::file_drag::begin(anchor, items, ghost.clone(), Some(built.icon));
+            crate::file_drag::begin(anchor, items, dirs, ghost.clone(), Some(built.icon));
             let ghost = cx.new(|_| ghost);
             // the in-window preview is swapped in place when the badge toggles (inside our
             // own window GPUI paints the ghost, not the desktop's drag icon)
@@ -4955,20 +4986,45 @@ impl FolderView {
                 cx.emit(FolderEvent::Picked(files));
             }
         } else {
-            let mut in_archive = Vec::new();
-            for i in sel {
-                if !self.entries[i as usize].is_dir() {
-                    if let Some(p) = self.path_of(i) {
-                        if !p.exists() && crate::archive_view::split(&p).is_some() {
-                            // extracted together, one Status Center entry
-                            in_archive.push(p);
-                        } else {
-                            open_in_background(p, cx);
-                        }
+            let files: Vec<PathBuf> = sel
+                .into_iter()
+                .filter(|&i| !self.entries[i as usize].is_dir())
+                .filter_map(|i| self.path_of(i))
+                .collect();
+            if files.is_empty() {
+                return;
+            }
+            // Items inside an archive are extracted together (one Status Center entry); the
+            // disk check is off the UI thread, and a path with no archive-like component is
+            // never inside one at all.
+            if !files.iter().any(|p| crate::archive_view::is_browsable_path(p)) {
+                for p in files {
+                    launch_file(p, cx);
+                }
+                return;
+            }
+            let work = cx.background_spawn(async move {
+                let mut in_archive = Vec::new();
+                let mut direct = Vec::new();
+                for p in files {
+                    if !p.exists() && crate::archive_view::split(&p).is_some() {
+                        in_archive.push(p);
+                    } else {
+                        direct.push(p);
                     }
                 }
-            }
-            crate::archive_view::open_items(cx, in_archive);
+                (in_archive, direct)
+            });
+            cx.spawn(async move |_this, cx| {
+                let (in_archive, direct) = work.await;
+                cx.update(|cx| {
+                    for p in direct {
+                        launch_file(p, cx);
+                    }
+                    crate::archive_view::open_items(cx, in_archive);
+                });
+            })
+            .detach();
         }
     }
 
@@ -7088,11 +7144,33 @@ const TREE_INDENT: f32 = 18.;
 const RENAME_INSET: f32 = 5.;
 
 pub(crate) fn open_in_background(path: PathBuf, cx: &mut App) {
-    if !path.exists() && crate::archive_view::split(&path).is_some() {
-        // an item inside an archive: extract just it (Status Center), open the real file
-        crate::archive_view::open_items(cx, vec![path]);
+    // A path with no archive-like component cannot be inside an archive: launch it without
+    // touching the disk. Otherwise the existence/archive probe runs on a background thread
+    // (a stat on an offline share's automount point would block the UI thread).
+    if crate::archive_view::is_browsable_path(&path) {
+        let probe = path.clone();
+        let work = cx.background_spawn(async move {
+            let in_archive = !probe.exists() && crate::archive_view::split(&probe).is_some();
+            (probe, in_archive)
+        });
+        cx.spawn(async move |cx| {
+            let (path, in_archive) = work.await;
+            cx.update(|cx| {
+                if in_archive {
+                    // an item inside an archive: extract just it (Status Center), open the real file
+                    crate::archive_view::open_items(cx, vec![path]);
+                } else {
+                    launch_file(path, cx);
+                }
+            });
+        })
+        .detach();
         return;
     }
+    launch_file(path, cx);
+}
+
+fn launch_file(path: PathBuf, cx: &mut App) {
     // the status bar shows "Opening …" while the launcher works: without it the click
     // feels dead, and a failed launch retries for seconds before KIO explains itself
     opening_add(&path, cx);

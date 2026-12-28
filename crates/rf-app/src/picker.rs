@@ -106,11 +106,33 @@ fn cli_filter(spec: &str) -> Option<Filter> {
 }
 
 pub(crate) fn pick_cli(ask: Ask, title: String, start: Option<PathBuf>, filters: Vec<String>, cx: &mut App) {
-    let (current_folder, current_file) = match start {
-        Some(p) if p.is_dir() => (Some(p), None),
-        Some(p) => (p.parent().map(Path::to_path_buf), Some(p)),
-        None => (None, None),
-    };
+    if let Some(p) = start {
+        // whether `start` is a folder or a file touches the disk: classify it off the UI thread
+        let probe = p.clone();
+        let work = cx.background_spawn(async move { probe.is_dir() });
+        cx.spawn(async move |cx| {
+            let is_dir = work.await;
+            let (current_folder, current_file) = if is_dir {
+                (Some(p), None)
+            } else {
+                (p.parent().map(Path::to_path_buf), Some(p))
+            };
+            cx.update(|cx| pick_cli_open(ask, title, current_folder, current_file, filters, cx));
+        })
+        .detach();
+    } else {
+        pick_cli_open(ask, title, None, None, filters, cx);
+    }
+}
+
+fn pick_cli_open(
+    ask: Ask,
+    title: String,
+    current_folder: Option<PathBuf>,
+    current_file: Option<PathBuf>,
+    filters: Vec<String>,
+    cx: &mut App,
+) {
     let req = Request {
         kind: Kind::Open,
         app_id: "rfiles-pick".into(),
@@ -133,9 +155,7 @@ pub(crate) fn pick_cli(ask: Ask, title: String, start: Option<PathBuf>, filters:
     drop(close_tx);
     let images = cx.new(ImageCache::new);
     let places = cx.new(Places::new);
-    if open(req, reply, close_rx, places, images, cx).is_err() {
-        std::process::exit(1);
-    }
+    let _ = open(req, reply, close_rx, places, images, cx);
     cx.spawn(async move |_cx| {
         let paths = match got.await.ok() {
             Some(Outcome::Picked { paths, .. }) if !paths.is_empty() => paths,
@@ -153,6 +173,38 @@ pub(crate) fn pick_cli(ask: Ask, title: String, start: Option<PathBuf>, filters:
 }
 
 fn open(req: Request, reply: oneshot::Sender<Outcome>, close: oneshot::Receiver<()>, places: Entity<Places>, images: Entity<ImageCache>, cx: &mut App) -> anyhow::Result<()> {
+    // The starting folder (and whether it still exists) is probed off the UI thread: it can
+    // live on a slow/offline share.
+    let want = req
+        .current_file
+        .as_deref()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .or_else(|| req.current_folder.clone());
+    let work = cx.background_spawn(async move {
+        want.filter(|d| d.is_dir()).or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("/"))
+    });
+    cx.spawn(async move |cx| {
+        let start = work.await;
+        let _ = cx.update(|cx| {
+            if let Err(e) = open_with_start(req, reply, close, places, images, start, cx) {
+                log::error!("file chooser window: {e:#}");
+            }
+        });
+    })
+    .detach();
+    Ok(())
+}
+
+fn open_with_start(
+    req: Request,
+    reply: oneshot::Sender<Outcome>,
+    close: oneshot::Receiver<()>,
+    places: Entity<Places>,
+    images: Entity<ImageCache>,
+    start: PathBuf,
+    cx: &mut App,
+) -> anyhow::Result<()> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(size(px(960.), px(620.)), cx)),
         window_min_size: Some(size(px(560.), px(380.))),
@@ -164,7 +216,7 @@ fn open(req: Request, reply: oneshot::Sender<Outcome>, close: oneshot::Receiver<
         kind: WindowKind::Dialog,
         ..TitleBar::window_options()
     };
-    let opened = gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| PickerView::new(req, reply, places, images, window, cx)));
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| PickerView::new(req, reply, places, images, start, window, cx)));
     match opened {
         Ok(handle) => {
             // the portal took the request back (the app gave up): close the window
@@ -209,21 +261,30 @@ pub(crate) struct PickerView {
     /// The side panel's scroll handle: its scrollbar, as the browser's sidebar has one.
     side_scroll: ScrollHandle,
     _addr_task: Option<Task<()>>,
+    _accept_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
+/// What the accept button's off-thread disk check found when saving.
+enum SaveAction {
+    FolderMissing,
+    Navigate(PathBuf),
+    Confirm(PathBuf),
+    Pick(PathBuf),
+}
+
 impl PickerView {
-    fn new(req: Request, reply: oneshot::Sender<Outcome>, places: Entity<Places>, images: Entity<ImageCache>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        req: Request,
+        reply: oneshot::Sender<Outcome>,
+        places: Entity<Places>,
+        images: Entity<ImageCache>,
+        start: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         OPEN.fetch_add(1, Ordering::Relaxed);
-        let start = req
-            .current_file
-            .as_deref()
-            .and_then(Path::parent)
-            .map(Path::to_path_buf)
-            .or_else(|| req.current_folder.clone())
-            .filter(|d| d.is_dir())
-            .or_else(dirs::home_dir)
-            .unwrap_or_else(|| PathBuf::from("/"));
         // with nothing saying where to start, the picker opens on the recent list
         let start_free = req.kind == Kind::Open && req.current_folder.is_none() && req.current_file.is_none();
         let start_text = if start_free { t!("Recent").to_string() } else { start.to_string_lossy().into_owned() };
@@ -257,9 +318,10 @@ impl PickerView {
         subs.push(cx.observe(&view, |this, view, cx| {
             // the name box takes what is selected, as in the GTK dialog: a file for saving,
             // anything for opening (a folder's name to go there or type over)
+            let selected = view.read(cx).selection_with_kind();
             if this.req.kind != Kind::SaveFiles
-                && let [p] = view.read(cx).selection_paths().as_slice()
-                && (this.req.kind == Kind::Open || !p.is_dir())
+                && let [(p, is_dir)] = selected.as_slice()
+                && (this.req.kind == Kind::Open || !*is_dir)
                 && let Some(n) = p.file_name()
             {
                 let n = n.to_string_lossy().into_owned();
@@ -324,6 +386,7 @@ impl PickerView {
             addr_scroll: ScrollHandle::new(),
             side_scroll: ScrollHandle::new(),
             _addr_task: None,
+            _accept_task: None,
             _subs: subs,
             pending_name: None,
             other: None,
@@ -437,34 +500,36 @@ impl PickerView {
     /// Enter, or a clicked suggestion: go where the box says — a folder as it is, a file to
     /// the folder holding it, a missing path to the nearest folder above it.
     fn accept_addr(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let target = match self.addr_sel.and_then(|i| self.addr_suggest.get(i)) {
-            Some(p) => p.clone(),
-            None => {
-                let text = self.address.read(cx).value().to_string();
-                let expanded = crate::workspace::expand_env(crate::workspace::tidy_slashes(&text).trim().trim_matches('"'));
-                let mut p = PathBuf::from(&expanded);
-                if let Some(rest) = expanded.strip_prefix('~')
-                    && let Some(h) = dirs::home_dir()
-                {
-                    p = PathBuf::from(format!("{}{rest}", h.display()));
-                }
-                if p.is_dir() {
-                    p
-                } else if p.is_file() {
-                    match p.parent() {
-                        Some(d) => d.to_path_buf(),
-                        None => return,
-                    }
-                } else {
-                    match crate::workspace::nearest_existing_folder(&p) {
-                        Some(d) => d,
-                        None => return,
-                    }
-                }
-            }
-        };
+        let picked = self.addr_sel.and_then(|i| self.addr_suggest.get(i)).cloned();
         self.clear_addr_suggestions();
-        self.view.update(cx, |v, cx| v.navigate(Location::Path(target), cx));
+        if let Some(target) = picked {
+            self.view.update(cx, |v, cx| v.navigate(Location::Path(target), cx));
+            return;
+        }
+        let text = self.address.read(cx).value().to_string();
+        let expanded = crate::workspace::expand_env(crate::workspace::tidy_slashes(&text).trim().trim_matches('"'));
+        let mut p = PathBuf::from(&expanded);
+        if let Some(rest) = expanded.strip_prefix('~')
+            && let Some(h) = dirs::home_dir()
+        {
+            p = PathBuf::from(format!("{}{rest}", h.display()));
+        }
+        // Path probes can block on an offline/slow share: resolve off the UI thread.
+        let work = cx.background_spawn(async move {
+            if p.is_dir() {
+                Some(p)
+            } else if p.is_file() {
+                p.parent().map(Path::to_path_buf)
+            } else {
+                crate::workspace::nearest_existing_folder(&p)
+            }
+        });
+        self._addr_task = Some(cx.spawn(async move |this, cx| {
+            let Some(target) = work.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.view.update(cx, |v, cx| v.navigate(Location::Path(target), cx));
+            });
+        }));
     }
 
     /// The browser's address keys: the slash rule, Up/Down through the suggestions, and
@@ -614,12 +679,12 @@ impl PickerView {
 
     /// The accept button (Open / Save / Select).
     fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let selected = self.view.read(cx).selection_paths();
+        let selected = self.view.read(cx).selection_with_kind();
         // the recent list has no folder in view: what is selected is what gets picked
         if matches!(self.view.read(cx).location(), Location::Recent { .. }) {
             match self.req.kind {
                 Kind::Open if self.req.directory => {
-                    let dirs: Vec<PathBuf> = selected.into_iter().filter(|p| p.is_dir()).collect();
+                    let dirs: Vec<PathBuf> = selected.into_iter().filter(|(_, is_dir)| *is_dir).map(|(p, _)| p).collect();
                     if dirs.is_empty() {
                         return;
                     }
@@ -627,7 +692,7 @@ impl PickerView {
                     self.finish(Outcome::Picked { paths, filter: self.filter }, window);
                 }
                 Kind::Open => {
-                    let files: Vec<PathBuf> = selected.into_iter().filter(|p| !p.is_dir()).collect();
+                    let files: Vec<PathBuf> = selected.into_iter().filter(|(_, is_dir)| !*is_dir).map(|(p, _)| p).collect();
                     if files.is_empty() {
                         return;
                     }
@@ -642,15 +707,13 @@ impl PickerView {
         let Some(dir) = self.dir(cx) else { return };
         match self.req.kind {
             Kind::Open if self.req.directory => {
-                let dirs: Vec<PathBuf> = selected.into_iter().filter(|p| p.is_dir()).collect();
+                let dirs: Vec<PathBuf> = selected.into_iter().filter(|(_, is_dir)| *is_dir).map(|(p, _)| p).collect();
                 let paths = if dirs.is_empty() { vec![dir] } else if self.req.multiple { dirs } else { dirs.into_iter().take(1).collect() };
                 self.finish(Outcome::Picked { paths, filter: self.filter }, window);
             }
             Kind::Open => {
                 // one folder selected: go into it, like a double-click
-                if let [only] = selected.as_slice()
-                    && only.is_dir()
-                {
+                if let [(only, true)] = selected.as_slice() {
                     let p = only.clone();
                     self.view.update(cx, |v, cx| v.navigate(Location::Path(p), cx));
                     return;
@@ -659,19 +722,25 @@ impl PickerView {
                 let typed = self.name.read(cx).value().trim().to_string();
                 if !typed.is_empty() {
                     let target = if typed.starts_with('/') { PathBuf::from(&typed) } else { dir.join(&typed) };
-                    if target.is_file() {
-                        self.accept_paths(vec![target], window, cx);
-                        return;
-                    }
+                    let probe = target.clone();
+                    let work = cx.background_spawn(async move { probe.is_file() });
+                    self._accept_task = Some(cx.spawn(async move |this, cx| {
+                        let is_file = work.await;
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            if is_file {
+                                this.accept_paths(vec![target], window, cx);
+                            } else {
+                                this.accept_selected_files(selected, window, cx);
+                            }
+                        });
+                    }));
+                    return;
                 }
-                let files: Vec<PathBuf> = selected.into_iter().filter(|p| !p.is_dir()).collect();
-                if !files.is_empty() {
-                    self.accept_paths(files, window, cx);
-                }
+                self.accept_selected_files(selected, window, cx);
             }
             Kind::SaveFiles => {
                 let target = match selected.as_slice() {
-                    [only] if only.is_dir() => only.clone(),
+                    [(only, true)] => only.clone(),
                     _ => dir,
                 };
                 self.finish(Outcome::Picked { paths: vec![target], filter: self.filter }, window);
@@ -681,25 +750,60 @@ impl PickerView {
                 if name.is_empty() {
                     return;
                 }
-                if name.contains('/') && !name.starts_with('/') && !Path::new(&dir).join(&name).parent().is_some_and(Path::is_dir) {
-                    self.error = Some(t!("That folder doesn't exist").to_string());
-                    cx.notify();
-                    return;
-                }
                 let target = if name.starts_with('/') { PathBuf::from(&name) } else { dir.join(&name) };
-                if target.is_dir() {
-                    // a folder's name typed: go there
-                    self.name.update(cx, |s, cx| s.set_value("", window, cx));
-                    self.view.update(cx, |v, cx| v.navigate(Location::Path(target), cx));
-                    return;
-                }
-                if target.exists() && self.confirm_replace.as_deref() != Some(&target) {
-                    self.confirm_replace = Some(target);
-                    cx.notify();
-                    return;
-                }
-                self.finish(Outcome::Picked { paths: vec![target], filter: self.filter }, window);
+                let check_parent = name.contains('/') && !name.starts_with('/');
+                let dir2 = dir.clone();
+                let name2 = name.clone();
+                let target2 = target.clone();
+                // directory/existence probes can block on an offline/slow share: run them
+                // off the UI thread and apply the answer back on the window.
+                let work = cx.background_spawn(async move {
+                    if check_parent && !Path::new(&dir2).join(&name2).parent().is_some_and(Path::is_dir) {
+                        return SaveAction::FolderMissing;
+                    }
+                    if target2.is_dir() {
+                        return SaveAction::Navigate(target2);
+                    }
+                    if target2.exists() {
+                        return SaveAction::Confirm(target2);
+                    }
+                    SaveAction::Pick(target2)
+                });
+                self._accept_task = Some(cx.spawn(async move |this, cx| {
+                    let action = work.await;
+                    let _ = this.update_in(cx, |this, window, cx| match action {
+                        SaveAction::FolderMissing => {
+                            this.error = Some(t!("That folder doesn't exist").to_string());
+                            cx.notify();
+                        }
+                        SaveAction::Navigate(target) => {
+                            // a folder's name typed: go there
+                            this.name.update(cx, |s, cx| s.set_value("", window, cx));
+                            this.view.update(cx, |v, cx| v.navigate(Location::Path(target), cx));
+                        }
+                        SaveAction::Confirm(target) => {
+                            if this.confirm_replace.as_deref() != Some(&target) {
+                                this.confirm_replace = Some(target);
+                                cx.notify();
+                            } else {
+                                let filter = this.filter;
+                                this.finish(Outcome::Picked { paths: vec![target], filter }, window);
+                            }
+                        }
+                        SaveAction::Pick(target) => {
+                            let filter = this.filter;
+                            this.finish(Outcome::Picked { paths: vec![target], filter }, window);
+                        }
+                    });
+                }));
             }
+        }
+    }
+
+    fn accept_selected_files(&mut self, selected: Vec<(PathBuf, bool)>, window: &mut Window, cx: &mut Context<Self>) {
+        let files: Vec<PathBuf> = selected.into_iter().filter(|(_, is_dir)| !*is_dir).map(|(p, _)| p).collect();
+        if !files.is_empty() {
+            self.accept_paths(files, window, cx);
         }
     }
 

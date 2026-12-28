@@ -298,20 +298,38 @@ impl LookWindow {
         self._watch = None;
         self._watch_task = None;
         let Some(dir) = self.path.parent().map(|d| d.to_path_buf()) else { return };
-        let stamp = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| (m.modified().ok(), m.len()));
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
-        let Ok(w) = rf_linux::watch::watch_dir(&dir, Duration::from_millis(300), move || {
-            let _ = tx.unbounded_send(());
-        }) else {
-            return;
-        };
-        self._watch = Some(w);
         let path = self.path.clone();
-        let mut last = stamp(&path);
+        let setup_path = path.clone();
+        // Opening the watch and the first stamp can both block (offline share, slow network):
+        // do them off the UI thread.
+        let setup = cx.background_spawn(async move {
+            let stamp = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| (m.modified().ok(), m.len()));
+            let w = rf_linux::watch::watch_dir(&dir, Duration::from_millis(300), move || {
+                let _ = tx.unbounded_send(());
+            })
+            .ok()?;
+            let last = stamp(&setup_path);
+            Some((w, last))
+        });
         self._watch_task = Some(cx.spawn_in(window, async move |this, cx| {
             use futures::StreamExt;
+            let Some((w, mut last)) = setup.await else { return };
+            if !this
+                .update(cx, |v, _| {
+                    v._watch = Some(w);
+                    true
+                })
+                .unwrap_or(false)
+            {
+                return;
+            }
             while rx.next().await.is_some() {
-                let now = stamp(&path);
+                let p = path.clone();
+                let now = cx
+                    .background_executor()
+                    .spawn(async move { std::fs::metadata(&p).ok().map(|m| (m.modified().ok(), m.len())) })
+                    .await;
                 let auto = this.update(cx, |_, cx| cx.global::<LookSettings>().look_auto_reload).unwrap_or(false);
                 let reload = should_reload(auto, last.is_some(), now.is_some(), now != last);
                 last = now;

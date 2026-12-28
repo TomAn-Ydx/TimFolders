@@ -156,6 +156,8 @@ pub struct Workspace {
     addr_scroll: ScrollHandle,
     addr_sel: Option<usize>,
     _addr_task: Option<Task<()>>,
+    /// Resolving an address-bar path (stat/nearest folder) on a worker before navigating.
+    _addr_nav_task: Option<Task<()>>,
     search: Entity<InputState>,
     /// Files' "Filter by" strip under the command bar (name filter for this folder).
     filter_bar: bool,
@@ -372,6 +374,12 @@ fn side_to_close(pinned: &[bool], ix: usize, right: bool) -> Vec<usize> {
     range.filter(|i| !pinned[*i]).collect()
 }
 
+/// The answer of the address bar's background path probe: a file to open, or where to go.
+enum AddrResult {
+    OpenFile(PathBuf),
+    Navigate(Location),
+}
+
 fn session_text(loc: &Location) -> String {
     match loc {
         Location::Path(p) => {
@@ -447,7 +455,9 @@ fn two_selected_files(tab: &FolderView) -> Option<(PathBuf, PathBuf)> {
     // (the pane asks at every frame: the list is walked with plain compares and left at the second one)
     let shown: Vec<(PathBuf, bool)> =
         tab.visible.iter().copied().filter(|&ei| ei == a || ei == b).take(2).filter_map(|ei| Some((tab.path_of(ei)?, tab.entries.get(ei as usize)?.is_dir()))).collect();
-    look_pair(&shown, |p| crate::archive_view::split_inside(p).is_some())
+    // (the pair is asked every frame: the kind-aware split never stats a path on a slow mount —
+    // look_pair only asks about the two files, so `false` is their kind)
+    look_pair(&shown, |p| crate::archive_view::split_inside_knowing(p, false).is_some())
 }
 
 /// The one file selected in a pane (folders and other selections give none).
@@ -462,6 +472,10 @@ fn one_selected_file(tab: &FolderView) -> Option<PathBuf> {
 
 /// The two files Space compares: exactly two selected, both files. A folder is not compared, nor
 /// an item inside an archive (`inside_archive`: it has no path of its own to open).
+///
+/// `inside_archive` is only ever asked about the two matched **files** (the pattern fixes both
+/// to `false`), so a caller may answer it with the kind-aware [`crate::archive_view::split_inside_knowing`]
+/// and pass `false` — the pair is drawn every frame and must not `stat` a path on a slow mount.
 fn look_pair(selection: &[(PathBuf, bool)], inside_archive: impl Fn(&Path) -> bool) -> Option<(PathBuf, PathBuf)> {
     match selection {
         [(a, false), (b, false)] if !inside_archive(a) && !inside_archive(b) => Some((a.clone(), b.clone())),
@@ -678,27 +692,43 @@ impl Workspace {
                     return;
                 }
                 if let Some(loc) = parse_location(&tidy_slashes(&text)) {
-                    let path = match &loc { Location::Path(p) => Some(p.clone()), _ => None };
-                    match path {
-                        // a pasted file path: open it exactly like a double-click (the
-                        // "Opening …" chip, the busy cursor, the failure alert) and show
-                        // the folder that contains it
-                        Some(p) if p.is_file() => {
-                            let dir = p.parent().map(Path::to_path_buf);
-                            crate::folder_view::open_in_background(p, cx);
-                            if let Some(dir) = dir {
-                                this.navigate(Location::Path(dir), window, cx);
-                            }
+                    match loc.clone() {
+                        Location::Path(p) => {
+                            // a pasted path may live on a slow network share: probe off the UI thread
+                            let loc_fallback = loc.clone();
+                            let work = cx.background_spawn(async move {
+                                if p.is_file() {
+                                    // a pasted file path: open it exactly like a double-click (the
+                                    // "Opening …" chip, the busy cursor, the failure alert) and show
+                                    // the folder that contains it
+                                    AddrResult::OpenFile(p)
+                                } else if p.exists() {
+                                    // an existing folder: show it as usual
+                                    AddrResult::Navigate(Location::Path(p))
+                                } else {
+                                    // a path that does not exist: quietly fall back to the nearest
+                                    // folder above it and show that
+                                    match nearest_existing_folder(&p) {
+                                        Some(dir) => AddrResult::Navigate(Location::Path(dir)),
+                                        None => AddrResult::Navigate(loc_fallback),
+                                    }
+                                }
+                            });
+                            this._addr_nav_task = Some(cx.spawn_in(window, async move |this, cx| {
+                                let r = work.await;
+                                let _ = this.update_in(cx, |this, window, cx| match r {
+                                    AddrResult::OpenFile(p) => {
+                                        let dir = p.parent().map(Path::to_path_buf);
+                                        crate::folder_view::open_in_background(p, cx);
+                                        if let Some(dir) = dir {
+                                            this.navigate(Location::Path(dir), window, cx);
+                                        }
+                                    }
+                                    AddrResult::Navigate(loc) => this.navigate(loc, window, cx),
+                                });
+                            }));
                         }
-                        // an existing folder: show it as usual
-                        Some(p) if p.exists() => this.navigate(Location::Path(p), window, cx),
-                        // a path that does not exist: quietly fall back to the nearest
-                        // folder above it and show that
-                        Some(p) => match nearest_existing_folder(&p) {
-                            Some(dir) => this.navigate(Location::Path(dir), window, cx),
-                            None => this.navigate(loc, window, cx),
-                        },
-                        None => this.navigate(loc, window, cx),
+                        _ => this.navigate(loc, window, cx),
                     }
                 }
                 this.focus_active(window, cx);
@@ -822,6 +852,7 @@ impl Workspace {
             addr_scroll: ScrollHandle::new(),
             addr_sel: None,
             _addr_task: None,
+            _addr_nav_task: None,
             search,
             filter_bar: false,
             filter_input,
@@ -951,7 +982,8 @@ impl Workspace {
         }
         let tab = &self.tabs[self.active];
         let (left, right) = (one_selected_file(tab.left.read(cx))?, one_selected_file(tab.right.as_ref()?.read(cx))?);
-        look_pair(&[(left, false), (right, false)], |p| crate::archive_view::split_inside(p).is_some())
+        // (one_selected_file only gives files, so the kind-aware split's `false` is right; see look_pair)
+        look_pair(&[(left, false), (right, false)], |p| crate::archive_view::split_inside_knowing(p, false).is_some())
     }
 
     fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1605,7 +1637,8 @@ impl Workspace {
             // two files selected: DirectLook shows them side by side (the upper one on the left; a selection of thousands is
             // not walked for this)
             let two = if tab.selected.len() == 2 { tab.selection_shown_with_kind() } else { Vec::new() };
-            let pair = look_pair(&two, |p| crate::archive_view::split_inside(p).is_some()).or_else(|| {
+            // (look_pair only asks about the two files, so the kind-aware split's `false` is right)
+            let pair = look_pair(&two, |p| crate::archive_view::split_inside_knowing(p, false).is_some()).or_else(|| {
                 // panes compared (Shift+F2) and the item under the cursor marked as not the same: it is shown beside the other
                 // pane's file of the same name. Only when nothing else is selected: a selection of the user's own goes first.
                 let alone = tab.selected.len() <= 1 && tab.selected.iter().all(|ei| tab.cursor_entry() == Some(*ei));
@@ -2308,7 +2341,14 @@ impl Workspace {
         }
         let ix = self.active;
         if self.tabs[ix].terminal.is_none() {
-            let here = self.active_tab().read(cx).location().path().filter(|p| p.is_dir()).map(Path::to_path_buf);
+            let here = self
+                .active_tab()
+                .read(cx)
+                .location()
+                .path()
+                // no stat here: a normal location path is a folder; an archive path is virtual
+                .filter(|p| !crate::archive_view::is_browsable_path(p))
+                .map(Path::to_path_buf);
             let Some(dir) = here.or_else(dirs::home_dir) else { return };
             // the pane's size before it's drawn: the window less the sidebar, the preview and
             // the margins, and the pane's height less its header
@@ -3251,32 +3291,49 @@ impl Workspace {
     /// Folders dropped on the sidebar's pin area get pinned (files are ignored, as in Explorer).
     fn pin_dropped(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
         self.sidebar_ext_drag = false;
-        let dirs: Vec<PathBuf> = crate::file_drag::take(paths).into_iter().filter(|p| p.is_dir()).collect();
-        if dirs.is_empty() {
-            return;
-        }
-        let mut list = self.current_pins(cx);
-        for d in dirs {
-            if !list.contains(&d) {
-                list.push(d);
+        let all = crate::file_drag::take(paths);
+        let work = cx.background_spawn(async move { all.into_iter().filter(|p| p.is_dir()).collect::<Vec<_>>() });
+        cx.spawn(async move |this, cx| {
+            let dirs = work.await;
+            if dirs.is_empty() {
+                return;
             }
-        }
-        crate::settings::update(cx, |s| s.pinned = Some(list));
-        self.places.update(cx, |p, cx| p.refresh(cx));
+            let _ = this.update(cx, |ws, cx| {
+                let mut list = ws.current_pins(cx);
+                for d in dirs {
+                    if !list.contains(&d) {
+                        list.push(d);
+                    }
+                }
+                crate::settings::update(cx, |s| s.pinned = Some(list));
+                ws.places.update(cx, |p, cx| p.refresh(cx));
+            });
+        })
+        .detach();
     }
 
     fn set_pinned(&mut self, path: PathBuf, pin: bool, cx: &mut Context<Self>) {
         // Linux: a folder on a network mount is pinned by its URL (the mount's local path
-        // changes between sessions; opening the URL mounts it again)
-        let path = rf_linux::remote::remote_url(&path).map_or(path, PathBuf::from);
-        let mut list = self.current_pins(cx);
-        if !pin {
-            list.retain(|p| *p != path);
-        } else if !list.contains(&path) {
-            list.push(path);
-        }
-        crate::settings::update(cx, |s| s.pinned = Some(list));
-        self.places.update(cx, |p, cx| p.refresh(cx));
+        // changes between sessions; opening the URL mounts it again). Asking kio-fuse/gvfs can
+        // wait on D-Bus, so resolve on a worker.
+        let work = cx.background_spawn(async move {
+            let path = rf_linux::remote::remote_url(&path).map_or(path, PathBuf::from);
+            (path, pin)
+        });
+        cx.spawn(async move |this, cx| {
+            let (path, pin) = work.await;
+            let _ = this.update(cx, |ws, cx| {
+                let mut list = ws.current_pins(cx);
+                if !pin {
+                    list.retain(|p| *p != path);
+                } else if !list.contains(&path) {
+                    list.push(path);
+                }
+                crate::settings::update(cx, |s| s.pinned = Some(list));
+                ws.places.update(cx, |p, cx| p.refresh(cx));
+            });
+        })
+        .detach();
     }
 
     /// Moves tab `ix` into a new window (tab dragged onto the content area).
@@ -4037,15 +4094,38 @@ impl Workspace {
             return;
         }
         let hidden = cx.global::<crate::settings::Settings>().show_hidden;
-        let work = cx.background_spawn(async move { dirs.into_iter().map(|d| (crate::sidebar_tree::subfolders(&d, hidden), d)).collect::<Vec<_>>() });
+        let work = cx.background_spawn(async move {
+            dirs.into_iter()
+                .map(|d| {
+                    let kids = crate::sidebar_tree::subfolders(&d, hidden);
+                    // resolve each subfolder's `.directory` and well-known icon names here, off
+                    // the UI thread, so drawing the sidebar never touches the folders
+                    let icons = kids
+                        .iter()
+                        .map(|k| (k.clone(), rf_linux::xdg_icons::directory_icon_names(k)))
+                        .collect::<Vec<_>>();
+                    (kids, d, icons)
+                })
+                .collect::<Vec<_>>()
+        });
         cx.spawn(async move |this, cx| {
             let found = work.await;
             let _ = this.update(cx, |ws, cx| {
-                for (kids, dir) in found {
+                let mut changed = false;
+                for (kids, dir, icons) in found {
+                    for (k, names) in icons {
+                        if ws.tree_icons.get(&k) != Some(&names) {
+                            ws.tree_icons.insert(k, names);
+                            changed = true;
+                        }
+                    }
                     if ws.tree.open.contains(&dir) && ws.tree.kids.get(&dir) != Some(&kids) {
                         ws.tree.kids.insert(dir, kids);
-                        cx.notify();
+                        changed = true;
                     }
+                }
+                if changed {
+                    cx.notify();
                 }
             });
         })
@@ -4095,7 +4175,7 @@ impl Workspace {
             let active = *cur == loc;
             let name = k.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let themed = self.tree_icons.get(&k).cloned().unwrap_or_else(|| {
-                let names = rf_linux::xdg_icons::directory_icon_names(&k);
+                let names = rf_linux::xdg_icons::cached_directory_icon_names(&k);
                 self.tree_icons.insert(k.clone(), names.clone());
                 names
             });
@@ -5365,13 +5445,20 @@ pub fn open_in_ide(dir: PathBuf, ide: String) {
 /// there). Items already in the Trash, and things that aren't files on disk, are left alone.
 fn trash_dropped(paths: &ExternalPaths, cx: &mut App) {
     let trash = dirs::data_dir().map(|d| d.join("Trash"));
-    let items: Vec<PathBuf> = crate::file_drag::take(paths)
-        .into_iter()
-        .filter(|p| std::fs::symlink_metadata(p).is_ok() && !trash.as_ref().is_some_and(|t| p.starts_with(t)))
-        .collect();
-    if !items.is_empty() {
-        crate::status_center::delete(cx, items, false);
-    }
+    let all = crate::file_drag::take(paths);
+    // the dropped paths may be on a slow mount: check them off the UI thread
+    let work = cx.background_spawn(async move {
+        all.into_iter()
+            .filter(|p| std::fs::symlink_metadata(p).is_ok() && !trash.as_ref().is_some_and(|t| p.starts_with(t)))
+            .collect::<Vec<_>>()
+    });
+    cx.spawn(async move |cx| {
+        let items = work.await;
+        if !items.is_empty() {
+            let _ = cx.update(|cx| crate::status_center::delete(cx, items, false));
+        }
+    })
+    .detach();
 }
 
 pub(crate) fn drop_files(paths: &ExternalPaths, dest: PathBuf, window: &mut Window, cx: &mut App) {

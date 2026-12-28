@@ -22,6 +22,8 @@ use crate::icons::Category;
 struct Current {
     anchor: PathBuf,
     items: Vec<PathBuf>,
+    /// Whether each item is a folder, from the cached listing (no disk stat on drag start).
+    dirs: Vec<bool>,
     /// The ghost's snapshot, so the picture can be rebuilt when the action badge toggles.
     ghost: Ghost,
     /// The ghost's picture, premultiplied BGRA, handed to the desktop as the native drag
@@ -61,14 +63,14 @@ impl Badge {
     }
 }
 
-/// The drag of `anchor` started; `items` are all the files it carries, `ghost` is its snapshot
-/// (for rebuilding the picture), `icon` the ghost's picture (handed to the desktop as the
-/// native drag icon when the pointer leaves the window).
-pub fn begin(anchor: PathBuf, items: Vec<PathBuf>, ghost: Ghost, icon: Option<DragIcon>) {
+/// The drag of `anchor` started; `items` are all the files it carries, `dirs` says which of
+/// them are folders, `ghost` is its snapshot (for rebuilding the picture), `icon` the ghost's
+/// picture (handed to the desktop as the native drag icon when the pointer leaves the window).
+pub fn begin(anchor: PathBuf, items: Vec<PathBuf>, dirs: Vec<bool>, ghost: Ghost, icon: Option<DragIcon>) {
     // TEMP (drag-debug)
     crate::dbg_log(&format!("drag begin: {} item(s)", items.len()));
     let badge = ghost.badge;
-    *DRAG.lock() = Some(Current { anchor, items, ghost, icon, icon_badge: badge });
+    *DRAG.lock() = Some(Current { anchor, items, dirs, ghost, icon, icon_badge: badge });
     *PREVIEW.lock() = None;
     *HOVER.lock() = None;
 }
@@ -88,12 +90,22 @@ pub fn take(p: &ExternalPaths) -> Vec<PathBuf> {
     }
 }
 
-/// Like [`take`], for hovering (the record stays).
-pub fn peek(p: &ExternalPaths) -> Vec<PathBuf> {
+/// Like [`take`], for hovering (the record stays), with each item's cached folder flag.
+fn peek_drag(p: &ExternalPaths) -> (Vec<PathBuf>, Vec<bool>) {
     match &*DRAG.lock() {
-        Some(cur) if p.paths() == std::slice::from_ref(&cur.anchor) => cur.items.clone(),
-        _ => p.paths().to_vec(),
+        Some(cur) if p.paths() == std::slice::from_ref(&cur.anchor) => (cur.items.clone(), cur.dirs.clone()),
+        _ => {
+            let paths = p.paths().to_vec();
+            let dirs = vec![false; paths.len()];
+            (paths, dirs)
+        }
     }
+}
+
+/// Like [`take`], for hovering (the record stays).
+#[cfg(test)]
+pub fn peek(p: &ExternalPaths) -> Vec<PathBuf> {
+    peek_drag(p).0
 }
 
 /// The files the drag in progress carries (for the rules; `[]` when another app drags).
@@ -130,15 +142,12 @@ pub fn payload(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<ExternalDragPayload> {
-    let items = peek(p);
+    let (items, dirs) = peek_drag(p);
     if items.is_empty() {
         return None;
     }
     sync_ghost_badge(window, cx);
-    let paths = FileDragPaths::new(items.into_iter().map(|p| {
-        let dir = p.is_dir();
-        (p, dir)
-    }));
+    let paths = FileDragPaths::new(items.into_iter().zip(dirs).map(|(p, dir)| (p, dir)));
     let icon = DRAG.lock().as_ref().and_then(|cur| cur.icon.clone());
     // The actions the desktop is offered when the drag starts: copy and move, the two the
     // protocol can express, kept unchanged for the whole gesture. Which action a drop into
@@ -581,6 +590,7 @@ mod tests {
         begin(
             a.clone(),
             vec![a.clone(), b.clone()],
+            vec![false, false],
             Ghost::plain(2, Look::Row { icon_px: gpui_kit::px(16.0) }),
             None,
         );

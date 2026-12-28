@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::thumbs::Bgra;
@@ -368,6 +369,7 @@ fn user_dirs() -> &'static Vec<(PathBuf, &'static [&'static str])> {
 
 /// The `Icon=` a folder's own `.directory` file asks for. This is the freedesktop way of giving
 /// one folder a picture of its own, and what makes a "Scripts" folder look unlike the next.
+/// Blocks on the folder, so UI render paths use [`cached_directory_entry`] instead.
 pub fn directory_entry(path: &Path) -> Option<String> {
     directory_entry_icon(path)
 }
@@ -377,6 +379,22 @@ fn entries_cache() -> &'static Mutex<HashMap<std::path::PathBuf, Option<String>>
     // `.directory` once and answer from memory after that
     static ENTRIES: OnceLock<Mutex<HashMap<std::path::PathBuf, Option<String>>>> = OnceLock::new();
     ENTRIES.get_or_init(Default::default)
+}
+
+/// Changes whenever [`write_directory_icon`] writes a folder picture, so image caches keyed by
+/// folder can pick up the new picture without reading `.directory` on the UI thread.
+static DIRECTORY_ICONS_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// A version for folder-image cache keys; bumped by [`write_directory_icon`].
+pub fn directory_icons_generation() -> u64 {
+    DIRECTORY_ICONS_GEN.load(Ordering::Relaxed)
+}
+
+/// The cached `Icon=` of `path` without touching the disk. `None` = not read yet;
+/// `Some(None)` = read and the folder has no `Icon=`; `Some(Some(name))` = the folder's picture.
+/// UI render paths use this and fill the cache in the background.
+pub fn cached_directory_entry(path: &Path) -> Option<Option<String>> {
+    entries_cache().lock().unwrap_or_else(|e| e.into_inner()).get(path).cloned()
 }
 
 fn directory_entry_icon(path: &Path) -> Option<String> {
@@ -392,14 +410,11 @@ fn directory_entry_icon(path: &Path) -> Option<String> {
     found
 }
 
-/// The theme names a folder may be drawn with, most specific first: its own `.directory`
-/// entry, then the well-known folder it is (Downloads, Pictures, the trash, …), then the plain
-/// folder. The first name the theme actually has wins.
-pub fn directory_icon_names(path: &Path) -> Vec<String> {
+fn directory_icon_names_with(path: &Path, entry: Option<String>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     // what the folder asks for comes first: a `.directory` is the user's own choice and is
     // never overruled, home folder or not
-    if let Some(icon) = directory_entry_icon(path) {
+    if let Some(icon) = entry {
         names.push(icon);
     }
     if dirs::home_dir().is_some_and(|h| &h == path) {
@@ -416,6 +431,22 @@ pub fn directory_icon_names(path: &Path) -> Vec<String> {
     names.extend(["folder", "inode-directory"].map(String::from));
     names.dedup();
     names
+}
+
+/// The theme names a folder may be drawn with, most specific first: its own `.directory`
+/// entry, then the well-known folder it is (Downloads, Pictures, the trash, …), then the plain
+/// folder. The first name the theme actually has wins. Blocks on the folder; UI render paths
+/// use [`cached_directory_icon_names`].
+pub fn directory_icon_names(path: &Path) -> Vec<String> {
+    directory_icon_names_with(path, directory_entry_icon(path))
+}
+
+/// The same names as [`directory_icon_names`], but never reads `.directory`: only a value
+/// already in the cache contributes the folder's custom picture. The well-known and plain
+/// folder names are always present, so rendering can happen immediately and repaint once a
+/// background [`directory_entry`] has filled the cache.
+pub fn cached_directory_icon_names(path: &Path) -> Vec<String> {
+    directory_icon_names_with(path, cached_directory_entry(path).flatten())
 }
 
 /// The first of `names` the theme has, drawn at `size`.
@@ -529,7 +560,9 @@ pub fn write_directory_icon(dir: &Path, icon: &str) -> std::io::Result<()> {
         out.push('\n');
     }
     std::fs::write(&path, out)?;
-    entries_cache().lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
+    // remember what was written so the next render (and every worker) sees it without another read
+    entries_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf(), Some(icon.to_string()));
+    DIRECTORY_ICONS_GEN.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }
 

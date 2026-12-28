@@ -109,6 +109,11 @@ thread_local! {
     static COLLECT_AT: std::cell::Cell<(Page, Option<&'static str>)> = const { std::cell::Cell::new((Page::General, None)) };
     /// The setting a search jump highlights, while its page is built (see [`Ui::flash`]).
     static FLASH: std::cell::RefCell<Option<(Page, String)>> = const { std::cell::RefCell::new(None) };
+    /// The user's own actions (Settings → "Your actions"), read on a background thread so the
+    /// card never scans the disk while drawing. `None` = not read yet or invalidated by a change.
+    static OWN_ACTIONS: std::cell::RefCell<Option<Vec<rf_linux::servicemenus::OwnAction>>> = const { std::cell::RefCell::new(None) };
+    /// A background read of the actions is on its way (don't start a second one).
+    static OWN_ACTIONS_LOADING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// `title` is the setting the last search jump landed on, and its page is being built.
@@ -1262,6 +1267,26 @@ fn general(p: &Palette, s: &Settings, window: &mut Window, cx: &mut App) -> Vec<
 fn own_actions_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     let pp = *p;
     let submenu = s.menu.shell_submenu;
+    // The actions are read on a background thread (the card must never scan the disk while it
+    // draws): draw whatever is cached, and start a read when the card is open and the cache is
+    // empty. A read already on its way is not started again.
+    let cached = OWN_ACTIONS.with(|a| a.borrow().clone());
+    if ui(cx).open.contains("own-actions") && cached.is_none() && !OWN_ACTIONS_LOADING.with(|l| l.get()) {
+        OWN_ACTIONS_LOADING.with(|l| l.set(true));
+        let task = cx.background_executor().spawn(async move {
+            rf_linux::servicemenus::user_dir().map(|d| rf_linux::servicemenus::own_actions(&d)).unwrap_or_default()
+        });
+        cx.spawn(async move |cx| {
+            let actions = task.await;
+            let _ = cx.update(|cx| {
+                OWN_ACTIONS.with(|a| *a.borrow_mut() = Some(actions));
+                OWN_ACTIONS_LOADING.with(|l| l.set(false));
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+    }
+    let actions = cached.unwrap_or_default();
     expander(
         "own-actions",
         p,
@@ -1270,11 +1295,7 @@ fn own_actions_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         Some(t!("Your own commands in the right-click menu. They're saved as Dolphin service menus, so Dolphin shows them too.")),
         Some(button("action-new", p, t!("Add action"), |window, cx| action_dialog(None, window, cx))),
         move || {
-            let dir = rf_linux::servicemenus::user_dir();
-            let mut rows: Vec<AnyElement> = dir
-                .as_deref()
-                .map(rf_linux::servicemenus::own_actions)
-                .unwrap_or_default()
+            let mut rows: Vec<AnyElement> = actions
                 .into_iter()
                 .enumerate()
                 .map(|(i, a)| {
@@ -1287,12 +1308,7 @@ fn own_actions_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
                         h_flex()
                             .gap_2()
                             .child(button(("action-edit", i), &pp, t!("Edit"), move |window, cx| action_dialog(Some(edit.clone()), window, cx)))
-                            .child(button(("action-del", i), &pp, t!("Delete"), move |window, _| {
-                                if let Err(e) = std::fs::remove_file(&del) {
-                                    log::warn!("delete action {}: {e}", del.display());
-                                }
-                                window.refresh();
-                            }))
+                            .child(button(("action-del", i), &pp, t!("Delete"), move |_, cx| delete_action(del.clone(), cx)))
                             .into_any_element(),
                     )
                 })
@@ -1303,7 +1319,7 @@ fn own_actions_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
                 Some(t!("Off: listed at the bottom of the menu")),
                 switch("actions-submenu", &pp, submenu, move |_, cx| settings::update(cx, |s| s.menu.shell_submenu = !submenu)),
             ));
-            if let Some(d) = dir {
+            if let Some(d) = rf_linux::servicemenus::user_dir() {
                 rows.push(sub(
                     &pp,
                     t!("Service menus folder"),
@@ -1321,6 +1337,24 @@ fn own_actions_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         },
         cx,
     )
+}
+
+/// Deletes one of the user's own action files. The removal is disk work, so it happens on a
+/// background thread; the cached list is dropped once the file is gone (so the card reads the
+/// folder again, without the row) and the windows refresh.
+fn delete_action(del: std::path::PathBuf, cx: &mut App) {
+    let shown = del.display().to_string();
+    let task = cx.background_executor().spawn(async move { std::fs::remove_file(&del) });
+    cx.spawn(async move |cx| {
+        if let Err(e) = task.await {
+            log::warn!("delete action {shown}: {e}");
+        }
+        let _ = cx.update(|cx| {
+            OWN_ACTIONS.with(|a| *a.borrow_mut() = None);
+            cx.refresh_windows();
+        });
+    })
+    .detach();
 }
 
 /// Adds an action (`existing` = None) or edits one: its name and what it applies to, then the
@@ -1357,16 +1391,62 @@ fn action_dialog(existing: Option<rf_linux::servicemenus::OwnAction>, window: &m
 
 fn command_dialog(existing: Option<rf_linux::servicemenus::OwnAction>, name: String, applies: rf_linux::servicemenus::Applies, count: rf_linux::servicemenus::Count, window: &mut Window, cx: &mut App) {
     let cmd0 = existing.as_ref().map(|a| a.command.clone()).unwrap_or_default();
-    let save = crate::prompt::Button::new(t!("Save"), crate::prompt::Kind::Primary, move |value, window, _| {
-        let command = value.unwrap_or_default().trim().to_string();
-        if command.is_empty() {
-            return Err(t!("Enter a command").to_string());
-        }
-        let Some(dir) = rf_linux::servicemenus::user_dir() else { return Err("no data folder".into()) };
-        rf_linux::servicemenus::save_action(&dir, existing.as_ref().map(|a| a.file.as_path()), &name, &command, applies, count).map_err(|e| e.to_string())?;
-        window.refresh();
-        Ok(())
-    });
+    let save = crate::prompt::Button::new(
+        t!("Save"),
+        crate::prompt::Kind::Primary,
+        move |value, window, cx| {
+            let command = value.unwrap_or_default().trim().to_string();
+            if command.is_empty() {
+                return Err(t!("Enter a command").to_string());
+            }
+            let Some(dir) = rf_linux::servicemenus::user_dir() else { return Err("no data folder".into()) };
+            // a save already running (Enter pressed twice): ignore the second press
+            if crate::prompt::current(window, cx).is_some_and(|d| d.read(cx).is_busy()) {
+                return Ok(());
+            }
+            // Writing the action (and picking a free file name) is disk work: do it on a
+            // background thread while the dialog says it is saving. The cached action list is
+            // dropped when it lands, so the Settings card reads the folder again.
+            if let Some(dlg) = crate::prompt::current(window, cx) {
+                dlg.update(cx, |v, cx| {
+                    v.start(&t!("Saving…"));
+                    cx.notify();
+                });
+            }
+            let existing_file = existing.as_ref().map(|a| a.file.clone());
+            let handle = window.window_handle();
+            let task = cx.background_executor().spawn({
+                let (dir, name, command) = (dir.clone(), name.clone(), command.clone());
+                async move { rf_linux::servicemenus::save_action(&dir, existing_file.as_deref(), &name, &command, applies, count).map(|_| ()) }
+            });
+            cx.spawn(async move |cx| {
+                let r = task.await;
+                let _ = cx.update_window(handle, |_, window, cx| {
+                    match r {
+                        Ok(()) => {
+                            OWN_ACTIONS.with(|a| *a.borrow_mut() = None);
+                            // the prompt is still open (Cancel while saving leaves it closed)
+                            if crate::prompt::current(window, cx).is_some() {
+                                crate::prompt::close(window, cx);
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(dlg) = crate::prompt::current(window, cx) {
+                                dlg.update(cx, |v, cx| {
+                                    v.failed(&e.to_string());
+                                    cx.notify();
+                                });
+                            }
+                        }
+                    }
+                    window.refresh();
+                });
+            })
+            .detach();
+            Ok(())
+        },
+    )
+    .keep_open();
     crate::prompt::show(
         t!("Command"),
         Some(t!("%f is an item (the command runs once for each), %F all of them. Without either, the items go at the end. Example: meld %F").to_string()),
@@ -3599,11 +3679,15 @@ fn pick_into(_window: &mut Window, cx: &mut App, title: &str, target: PickTarget
     });
     cx.spawn(async move |cx| {
         let Ok(Some(path)) = rx.await else { return };
-        let _ = cx.update(|cx| match kind {
-            0 => settings::update(cx, |s| s.background_image = Some(path)),
-            1 => settings::update(cx, |s| s.ide_path = path.display().to_string()),
+        match kind {
+            0 => {
+                let _ = cx.update(|cx| settings::update(cx, |s| s.background_image = Some(path)));
+            }
+            1 => {
+                let _ = cx.update(|cx| settings::update(cx, |s| s.ide_path = path.display().to_string()));
+            }
             2 => {
-                let s = cx.global::<Settings>().clone();
+                let s = cx.update(|cx| cx.global::<Settings>().clone());
                 std::thread::spawn(move || {
                     if let Ok(text) = toml::to_string_pretty(&s) {
                         let _ = std::fs::write(&path, text);
@@ -3611,23 +3695,28 @@ fn pick_into(_window: &mut Window, cx: &mut App, title: &str, target: PickTarget
                 });
             }
             _ => {
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    if let Ok(new) = Settings::parse_lenient_pub(text.trim_start_matches('\u{feff}')) {
-                        // keep this machine's window placement and session
-                        settings::update(cx, |s| {
-                            let (window, tabs, tabs_right, active, marks) =
-                                (s.window, s.session_tabs.clone(), s.session_tabs_right.clone(), s.session_active, s.session_tab_marks.clone());
-                            *s = new;
-                            s.window = window;
-                            s.session_tabs = tabs;
-                            s.session_tabs_right = tabs_right;
-                            s.session_active = active;
-                            s.session_tab_marks = marks;
-                        });
-                    }
+                // Import reads a file the user picked: it may sit on a slow or network folder,
+                // so the read and the parse happen off the UI thread and only the parsed
+                // settings are applied on the UI thread.
+                let new = cx.background_executor().spawn(async move {
+                    std::fs::read_to_string(&path).ok().and_then(|text| Settings::parse_lenient_pub(text.trim_start_matches('\u{feff}')).ok())
+                })
+                .await;
+                if let Some(new) = new {
+                    // keep this machine's window placement and session
+                    let _ = cx.update(|cx| settings::update(cx, |s| {
+                        let (window, tabs, tabs_right, active, marks) =
+                            (s.window, s.session_tabs.clone(), s.session_tabs_right.clone(), s.session_active, s.session_tab_marks.clone());
+                        *s = new;
+                        s.window = window;
+                        s.session_tabs = tabs;
+                        s.session_tabs_right = tabs_right;
+                        s.session_active = active;
+                        s.session_tab_marks = marks;
+                    }));
                 }
             }
-        });
+        }
     })
     .detach();
 }
