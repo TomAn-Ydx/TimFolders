@@ -8027,5 +8027,45 @@
   "id": "41844c7b",
   "en": "Add cloud folder",
   "new": true
+ },
+ {
+  "id": "3300caf8",
+  "en": "Single instance",
+  "new": true
+ },
+ {
+  "id": "60df316a",
+  "en": "Multi window",
+  "new": true
+ },
+ {
+  "id": "e96aed91",
+  "en": "Multi instance",
+  "new": true
+ },
+ {
+  "id": "28de05b0",
+  "en": "Instance behavior",
+  "new": true
+ },
+ {
+  "id": "00e62992",
+  "en": "What a second launch of rfiles does while one is running",
+  "new": true
+ },
+ {
+  "id": "c1ade5d5",
+  "en": "A second launch opens its folder as a tab in the running window",
+  "new": true
+ },
+ {
+  "id": "176e0527",
+  "en": "A second launch opens a new window in the running instance",
+  "new": true
+ },
+ {
+  "id": "e19c1fe5",
+  "en": "Each launch starts its own rfiles with its own window",
+  "new": true
  }
 ]

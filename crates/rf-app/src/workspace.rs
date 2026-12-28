@@ -338,6 +338,11 @@ pub const SELECT_PREFIX: &str = "\u{1}select:";
 /// The launcher's "New window" action (the desktop entry's `--new-window`).
 pub const NEW_WINDOW_ARG: &str = "--new-window";
 
+/// A second launch in "multi window" mode (Settings → General → "Instance behavior"):
+/// the running instance opens the location that follows in a new window of its own
+/// instead of a tab in the window being used.
+pub const NEW_WINDOW_PREFIX: &str = "\u{1}newwin:";
+
 /// A file to select in a window that shows its folder (the quick search's "Show in folder"):
 /// selected in place, or its folder opened when no window shows it.
 pub const SELECT_HERE_PREFIX: &str = "\u{1}select-here:";
@@ -556,6 +561,13 @@ pub fn route_ipc(msg: String, cx: &mut App) {
     }
     if msg.trim() == NEW_WINDOW_ARG {
         crate::open_main_window(Some(Location::Home), None, None, cx);
+        return;
+    }
+    if let Some(rest) = msg.strip_prefix(NEW_WINDOW_PREFIX) {
+        // "multi window": the location opens in a new window of this instance
+        let (loc, select) = parse_launch(rest);
+        *START_SELECT.lock().unwrap() = select;
+        crate::open_main_window(Some(loc), None, None, cx);
         return;
     }
     if msg.trim() == crate::quick_search::LAUNCH_ARG {

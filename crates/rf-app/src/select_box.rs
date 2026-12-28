@@ -411,9 +411,14 @@ impl Render for SelectView {
                     .text_sm()
                     .when(pos == self.hl, |d| d.bg(p.hover))
                     .active(|s| s.bg(p.pressed))
-                    // the option's longer line, when it carries one, waits in the tooltip
+                    // the option's longer line, when it carries one, waits in the tooltip —
+                    // wrapped at a readable width, so a long description becomes a few short
+                    // lines instead of one that runs past the window's edge
                     .when_some(c.tip.clone(), |d, tip| {
-                        d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                        d.tooltip(move |w, cx| {
+                            let tip = tip.clone();
+                            gpui_kit::component::tooltip::Tooltip::element(move |_, _| div().max_w(px(360.)).child(tip.clone())).build(w, cx)
+                        })
                     })
                     .on_hover(cx.listener(move |this, on: &bool, _, cx| {
                         if *on && this.hl != pos {

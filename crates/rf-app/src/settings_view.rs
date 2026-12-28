@@ -17,7 +17,7 @@ use crate::fluent_menu::{self, Item, Menu, MenuIcon};
 use crate::select_box::{Choice, select_box};
 use crate::i18n::Lang;
 use crate::settings::{
-    self, AnimPref, BackdropPref, ClickPref, DefaultView, DeletePref, EllipsisPos, IdePref, ScrollbarBehavior, ScrollSpeed, Settings, StartupPref, TerminalBg, TerminalLayout, ThemePref,
+    self, AnimPref, BackdropPref, ClickPref, DefaultView, DeletePref, EllipsisPos, IdePref, InstanceMode, ScrollbarBehavior, ScrollSpeed, Settings, StartupPref, TerminalBg, TerminalLayout, ThemePref,
 };
 use crate::t;
 use crate::places;
@@ -309,6 +309,15 @@ fn dropdown<T: Copy + PartialEq + 'static>(id: &'static str, p: &Palette, curren
             Choice::new(l.clone(), v == current, move |_, cx| settings::update(cx, |s| set(s, v)))
         }).collect()
     })
+}
+
+/// The word for one instance mode (Settings → General → "Instance behavior").
+fn instance_mode_label(m: InstanceMode) -> &'static str {
+    match m {
+        InstanceMode::Single => t!("Single instance"),
+        InstanceMode::Window => t!("Multi window"),
+        InstanceMode::Multi => t!("Multi instance"),
+    }
 }
 
 /// The speed knob while it is dragged along the track.
@@ -1110,9 +1119,26 @@ fn general(p: &Palette, s: &Settings, window: &mut Window, cx: &mut App) -> Vec<
     v.push(card(
         p,
         L::AppWindow,
-        t!("Allow multiple instances"),
-        Some(t!("Each launch opens its own window instead of joining the running one")),
-        sw("multi-instance", p, s.multi_instance, |s, v| s.multi_instance = v),
+        t!("Instance behavior"),
+        Some(t!("What a second launch of rfiles does while one is running")),
+        {
+            let mode = s.instance_mode;
+            select_box(
+                "instance-mode",
+                p,
+                instance_mode_label(mode),
+                move |_| {
+                    let choice = |m: InstanceMode| {
+                        Choice::new(instance_mode_label(m), m == mode, move |_, cx| settings::update(cx, |s| s.instance_mode = m))
+                    };
+                    vec![
+                        choice(InstanceMode::Single).with_tip(t!("A second launch opens its folder as a tab in the running window")),
+                        choice(InstanceMode::Window).with_tip(t!("A second launch opens a new window in the running instance")),
+                        choice(InstanceMode::Multi).with_tip(t!("Each launch starts its own rfiles with its own window")),
+                    ]
+                },
+            )
+        },
     ));
     v.push(card(p, L::SquarePlus, t!("Always switch to the newly opened tab"), None, sw("focus-tab", p, s.focus_new_tab, |s, v| s.focus_new_tab = v)));
     v.push(card(

@@ -415,13 +415,21 @@ pub fn main() {
         _ => String::new(),
     };
     // RFILES_MULTI_INSTANCE=1 skips forwarding (automated tests run several copies).
-    // The setting is the user's own switch for the same behaviour: with it on, a
-    // launch starts its own instance with its own window instead of joining the
-    // running one — the remembered session and placement belong to whichever
-    // instance closes last. The quick search is the exception: it toggles the
-    // running instance's window, so it still goes there when one answers.
+    // The setting is the user's own three-way choice for the same behaviour: with
+    // "multi instance" a launch starts its own instance with its own window instead
+    // of joining the running one — the remembered session and placement belong to
+    // whichever instance closes last. "Multi window" hands the launch to the running
+    // instance, which opens the location in a new window of its own. The quick search
+    // is the exception: it toggles the running instance's window, so it still goes
+    // there when one answers.
     let env_multi = std::env::var_os("RFILES_MULTI_INSTANCE").is_some() || chooser || pick.is_some();
-    let own_window = !env_multi && settings::multi_instance_enabled() && !quick_search;
+    let mode = settings::instance_mode();
+    let message = if !env_multi && !quick_search && !new_window && mode == settings::InstanceMode::Window {
+        format!("{}{}", workspace::NEW_WINDOW_PREFIX, message)
+    } else {
+        message
+    };
+    let own_window = !env_multi && mode == settings::InstanceMode::Multi && !quick_search;
     let _instance = if env_multi {
         None
     } else if own_window {

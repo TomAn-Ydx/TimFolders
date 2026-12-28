@@ -53,6 +53,21 @@ pub enum TerminalLayout {
     Terminal,
 }
 
+/// What a second launch of rfiles does while an instance is already running
+/// (Settings → General → "Instance behavior").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum InstanceMode {
+    /// The second launch hands its location to the running instance as a new tab —
+    /// one rfiles at a time.
+    #[default]
+    Single,
+    /// The second launch opens its location in a new window of the running instance.
+    Window,
+    /// The second launch starts its own rfiles process with its own window.
+    Multi,
+}
+
 /// Which pane goes when dual pane is switched off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -734,10 +749,14 @@ pub struct Settings {
     /// Closing the last window keeps rfiles in the notification area (Files' "leave app
     /// running in the background"): the next window opens instantly.
     pub run_in_background: bool,
-    /// A second launch starts its own window instead of joining the running instance
-    /// (Settings → General). Off: later launches open their folder as a tab in the
-    /// running window — one rfiles at a time.
-    pub multi_instance: bool,
+    /// What a second launch does while an instance is running (Settings → General →
+    /// "Instance behavior"): a tab in the running window, a new window of it, or its
+    /// own rfiles process.
+    pub instance_mode: InstanceMode,
+    /// The pre-0.17.18 "Allow multiple instances" switch, kept only to carry its value
+    /// over to `instance_mode` on load; never written back.
+    #[serde(skip_serializing)]
+    pub multi_instance: Option<bool>,
     /// Status bar: how long the folder took to list (developer info).
     pub show_perf_info: bool,
     /// A notification when a long operation finishes while rfiles is not in front.
@@ -1031,7 +1050,8 @@ impl Default for Settings {
             pinned: None,
             folder_aliases: Default::default(),
             run_in_background: false,
-            multi_instance: false,
+            instance_mode: InstanceMode::default(),
+            multi_instance: None,
             show_perf_info: false,
             notify_long_ops: true,
             sound_long_ops: false,
@@ -1420,6 +1440,11 @@ impl Settings {
 
     /// Brings settings written by older versions up to date.
     fn migrate(&mut self) {
+        // the "Allow multiple instances" switch became a three-way choice: on meant
+        // every launch ran its own instance
+        if self.multi_instance == Some(true) && self.instance_mode == InstanceMode::default() {
+            self.instance_mode = InstanceMode::Multi;
+        }
         // the date dropdown became a pattern and a switch: carry the old choice over
         if self.date_pattern.trim().is_empty() {
             self.date_pattern = match self.date_format {
@@ -1587,18 +1612,31 @@ impl Settings {
     }
 }
 
-/// Whether a second launch may start its own window instead of being handed to the running
-/// one (Settings → General → "Allow multiple instances"). Read straight from the file: the
-/// launch path needs the answer before the app (and its settings global) exists. Missing,
-/// unreadable or invalid = off, the same as every other setting falling back to its default.
-pub fn multi_instance_enabled() -> bool {
-    let Some(p) = path() else { return false };
-    let Ok(text) = rf_core::read_config(&p) else { return false };
+/// What a second launch does while an instance is running (Settings → General →
+/// "Instance behavior"). Read straight from the file: the launch path needs the
+/// answer before the app (and its settings global) exists. Missing, unreadable or
+/// invalid = the default (a tab in the running window), the same as every other
+/// setting falling back to its default.
+pub fn instance_mode() -> InstanceMode {
+    let Some(p) = path() else { return InstanceMode::Single };
+    let Ok(text) = rf_core::read_config(&p) else { return InstanceMode::Single };
     // only this one key is wanted: a plain table read, no full (side-effecting) load
-    text.parse::<toml::Table>()
-        .ok()
-        .and_then(|t| t.get("multi_instance").and_then(toml::Value::as_bool))
-        .unwrap_or(false)
+    mode_from_table(&text.parse::<toml::Table>().unwrap_or_default())
+}
+
+/// The mode one settings table says: the `instance_mode` key when it reads, else the
+/// pre-0.17.18 `multi_instance` switch (on meant its own instance per launch), else
+/// the default.
+pub(crate) fn mode_from_table(t: &toml::Table) -> InstanceMode {
+    match t.get("instance_mode").and_then(toml::Value::as_str) {
+        Some("window") => InstanceMode::Window,
+        Some("multi") => InstanceMode::Multi,
+        _ => t
+            .get("multi_instance")
+            .and_then(toml::Value::as_bool)
+            .map(|on| if on { InstanceMode::Multi } else { InstanceMode::Single })
+            .unwrap_or_default(),
+    }
 }
 
 /// Keeps gpui-component widgets (inputs, menus) in the same light/dark mode as our palette.
@@ -1776,7 +1814,7 @@ mod tests {
         assert!(s.commandbar_basket.contains(&"palette".to_string()));
     }
 
-    use super::{Settings, ThemePref};
+    use super::{InstanceMode, Settings, ThemePref, mode_from_table};
 
     #[test]
     fn roundtrip_and_defaults() {
@@ -1800,24 +1838,38 @@ mod tests {
     }
 
     #[test]
-    fn multi_instance_round_trips() {
-        // off until chosen: a file without the key keeps the old one-instance behaviour
+    fn instance_mode_round_trips() {
+        // single (a tab in the running window) until chosen: a file without the key keeps it
         let partial: Settings = toml::from_str("theme = \"dark\"").unwrap();
-        assert!(!partial.multi_instance);
-        // on: survives a round trip
-        let s = Settings { multi_instance: true, ..Default::default() };
-        let t = toml::to_string_pretty(&s).unwrap();
-        let back: Settings = toml::from_str(&t).unwrap();
-        assert!(back.multi_instance);
+        assert_eq!(partial.instance_mode, InstanceMode::Single);
+        // every choice survives a round trip, and the legacy switch is never written back
+        for m in [InstanceMode::Single, InstanceMode::Window, InstanceMode::Multi] {
+            let s = Settings { instance_mode: m, ..Default::default() };
+            let t = toml::to_string_pretty(&s).unwrap();
+            assert!(!t.contains("multi_instance"));
+            let back: Settings = toml::from_str(&t).unwrap();
+            assert_eq!(back.instance_mode, m);
+        }
         // the app's own lenient parser accepts the key…
-        assert!(Settings::parse_lenient("multi_instance = true\n").unwrap().multi_instance);
+        assert_eq!(Settings::parse_lenient("instance_mode = \"multi\"\n").unwrap().instance_mode, InstanceMode::Multi);
+        assert_eq!(Settings::parse_lenient("instance_mode = \"window\"\n").unwrap().instance_mode, InstanceMode::Window);
         // …and a value it cannot read falls back to the default, like every other setting
-        assert!(!Settings::parse_lenient("multi_instance = \"yes\"\n").unwrap().multi_instance);
-        // the pre-app reader (settings::multi_instance_enabled) sees what the file says
+        assert_eq!(Settings::parse_lenient("instance_mode = \"yes\"\n").unwrap().instance_mode, InstanceMode::Single);
+        // the old switch carries over on load: on meant its own instance per launch
+        let mut s = Settings { multi_instance: Some(true), ..Default::default() };
+        s.migrate();
+        assert_eq!(s.instance_mode, InstanceMode::Multi);
+        // …but an explicit choice wins over it
+        let mut s = Settings { multi_instance: Some(true), instance_mode: InstanceMode::Window, ..Default::default() };
+        s.migrate();
+        assert_eq!(s.instance_mode, InstanceMode::Window);
+        // the pre-app reader (settings::mode_from_table) sees what the file says
+        let table: toml::Table = "instance_mode = \"multi\"\n".parse().unwrap();
+        assert_eq!(mode_from_table(&table), InstanceMode::Multi);
         let table: toml::Table = "multi_instance = true\n".parse().unwrap();
-        assert_eq!(table.get("multi_instance").and_then(toml::Value::as_bool), Some(true));
+        assert_eq!(mode_from_table(&table), InstanceMode::Multi);
         let table: toml::Table = "multi_instance = \"yes\"\n".parse().unwrap();
-        assert_eq!(table.get("multi_instance").and_then(toml::Value::as_bool), None);
+        assert_eq!(mode_from_table(&table), InstanceMode::Single);
     }
 }
 
