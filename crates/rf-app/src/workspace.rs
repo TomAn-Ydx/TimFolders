@@ -55,6 +55,33 @@ impl Render for PinDrag {
     }
 }
 
+/// Payload while a sidebar section's heading is dragged (reordering the sections).
+#[derive(Clone)]
+struct SectionDrag {
+    /// The section's place in the drawn order (which side the drop indicator goes on).
+    ix: usize,
+    /// Identity of the dragged section (its settings key; the drawn order can be stale).
+    key: &'static str,
+    title: SharedString,
+}
+
+impl Render for SectionDrag {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = Palette::for_window(window);
+        div()
+            .px_3()
+            .py_1p5()
+            .rounded(theme::RADIUS)
+            .bg(p.card_bg)
+            .border_1()
+            .border_color(p.accent)
+            .text_sm()
+            .text_color(p.text)
+            .shadow_md()
+            .child(self.title.clone())
+    }
+}
+
 /// Payload while a tab is dragged (reordering).
 #[derive(Clone)]
 struct TabDrag {
@@ -175,6 +202,8 @@ pub struct Workspace {
     preview_w: f32,
     /// Debounced settings write after a pane resize.
     _width_save: Option<Task<()>>,
+    /// Debounced settings write after the window moved or resized (see `remember_placement`).
+    _placement_save: Option<Task<()>>,
     /// The terminal pane's height.
     term_h: f32,
     /// The first pane's share of a split tab.
@@ -808,8 +837,9 @@ impl Workspace {
             cx.notify();
         })
         .detach();
-        cx.observe_window_bounds(window, |_: &mut Self, _, cx| {
+        cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
             cx.notify();
+            this.remember_placement(window, cx);
         })
         .detach();
         let ws = cx.entity().downgrade();
@@ -866,6 +896,7 @@ impl Workspace {
             rail_peek_bg: None,
             preview_w: prefs.preview_width.clamp(PREVIEW_MIN, PREVIEW_MAX),
             _width_save: None,
+            _placement_save: None,
             term_h: prefs.terminal_height.clamp(TERM_MIN, 2000.),
             split: prefs.dual_pane_split.clamp(SPLIT_MIN, 1. - SPLIT_MIN),
             palette: None,
@@ -933,6 +964,27 @@ impl Workspace {
 
     pub(crate) fn active_view(&self) -> Entity<FolderView> {
         self.active_tab().clone()
+    }
+
+    /// The window moved or resized: remember where it is and how big, so the next start
+    /// brings it back — and so a crash or a kill does not lose the last placement (the
+    /// close-time save alone would). The write waits for the dragging to settle; one
+    /// already waiting covers the rest of the drag. Only once the window has its tabs:
+    /// the empty start must not overwrite the remembered session.
+    fn remember_placement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self._placement_save.is_some() || self.tabs.is_empty() {
+            return;
+        }
+        let wb = window.window_bounds();
+        self._placement_save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
+            let _ = this.update(cx, |v, cx| {
+                v._placement_save = None;
+                if !v.tabs.is_empty() {
+                    v.save_session(Some(wb), cx);
+                }
+            });
+        }));
     }
 
     pub fn save_session(&mut self, bounds: Option<WindowBounds>, cx: &mut Context<Self>) {
@@ -3168,6 +3220,40 @@ impl Workspace {
         self.places.update(cx, |p, cx| p.refresh(cx));
     }
 
+    /// Reorders the sidebar sections (drag & drop on their headings); persisted as the user's
+    /// section order (`Settings::sidebar_section_order`). By key, not index: the drawn order
+    /// may still show the order from before a previous drag.
+    fn move_section(&mut self, d: &SectionDrag, to: &'static str, cx: &mut Context<Self>) {
+        let mut order: Vec<String> = cx.global::<crate::settings::Settings>().sidebar_sections_ordered().into_iter().map(str::to_string).collect();
+        let (Some(from), Some(to_ix)) = (order.iter().position(|k| k == d.key), order.iter().position(|k| k == to)) else {
+            return;
+        };
+        if from == to_ix {
+            return;
+        }
+        let item = order.remove(from);
+        order.insert(to_ix, item);
+        crate::settings::update(cx, |s| s.sidebar_section_order = order);
+    }
+
+    /// The heading of a sortable sidebar section: on the rail it stays a bare divider, with
+    /// nothing to pick up; otherwise it can be dragged and dropped onto another section's heading
+    /// to reorder the sections (saved as `Settings::sidebar_section_order`).
+    fn section_head(&self, key: &'static str, title: &'static str, fold: AnyElement, rail: bool, order: &[&'static str], cx: &mut Context<Self>) -> AnyElement {
+        if rail {
+            return fold;
+        }
+        let ix = order.iter().position(|x| *x == key).unwrap_or(0);
+        let drag = SectionDrag { ix, key, title: title.to_string().into() };
+        div()
+            .id(("sb-sec-head", ix))
+            .on_drag(drag, |d: &SectionDrag, _, _, cx| cx.new(|_| d.clone()))
+            .drag_over::<SectionDrag>(|s, _, window, _| s.bg(Palette::for_window(window).pressed))
+            .on_drop(cx.listener(move |this, d: &SectionDrag, _, cx| this.move_section(d, key, cx)))
+            .child(fold)
+            .into_any_element()
+    }
+
     /// Right-click on a sidebar folder/drive: the Explorer menu (eject, properties, format…)
     /// plus open in new tab/window and pin/unpin.
     fn sidebar_menu(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -4568,19 +4654,28 @@ impl Workspace {
                 col = col.children(rows);
             }
         }
+        // The sortable sections: each collects its rows into its own list here; below they are
+        // drawn in the user's order (`Settings::sidebar_section_order`), a section picked up by
+        // its heading and dropped onto another section to swap places. The folder groups live
+        // under the pins and move with them.
+        let order = cx.global::<crate::settings::Settings>().sidebar_sections_ordered();
+        let mut secs: Vec<(&'static str, Vec<AnyElement>)> = Vec::new();
+        // — Pinned —
+        let mut pin_els: Vec<AnyElement> = Vec::new();
         // dropping folders on the header pins them
-        col = col.child(
+        pin_els.push(
             div()
                 .id("sb-pin-header")
                 .rounded(theme::RADIUS_SM)
-                .child(self.sidebar_fold(header(t!("Pinned")), t!("Pinned"), "pinned", folded("pinned"), rail, p, cx))
+                .child(self.section_head("pinned", t!("Pinned"), self.sidebar_fold(header(t!("Pinned")), t!("Pinned"), "pinned", folded("pinned"), rail, p, cx), rail, &order, cx))
                 .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_bg))
-                .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.pin_dropped(paths, cx))),
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.pin_dropped(paths, cx)))
+                .into_any_element(),
         );
         let accent = p.accent;
         // (folded, no pins are drawn: a folder dropped on the heading is still pinned, at the end)
-        let pinned = if folded("pinned") { Vec::new() } else { pinned };
-        for (i, f) in pinned.into_iter().enumerate() {
+        let pin_list = if folded("pinned") { Vec::new() } else { pinned };
+        for (i, f) in pin_list.into_iter().enumerate() {
             let loc = Location::Path(f.path.clone());
             let active = cur == loc;
             let title = crate::i18n::td(&f.title);
@@ -4594,7 +4689,7 @@ impl Workspace {
                 self.tree_rows(&f.path, 1, &cur, &mut rows, p, cx);
             }
             // drag a pin onto another to reorder
-            col = col.child(
+            pin_els.push(
                 div()
                     .id(("sb-pin-wrap", i))
                     .on_drag(drag, |d: &PinDrag, _, _, cx| cx.new(|_| d.clone()))
@@ -4605,12 +4700,13 @@ impl Workspace {
                     .on_drop(cx.listener(move |this, d: &PinDrag, _, cx| this.move_pin(&d.path, &target_path, cx)))
                     .relative()
                     .child(item)
-                    .children(toggle),
+                    .children(toggle)
+                    .into_any_element(),
             );
-            col = col.children(rows);
+            pin_els.extend(rows);
         }
         if ext_drag {
-            col = col.child(
+            pin_els.push(
                 h_flex()
                     .id("sb-pin-drop")
                     .min_h(px(32.))
@@ -4626,14 +4722,20 @@ impl Workspace {
                     .child(Icon::new(L::Pin).size(px(16.)).flex_shrink_0())
                     .when(!rail, |d| d.child(t!("Drop here to pin")))
                     .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_bg).border_color(drop_border))
-                    .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.pin_dropped(paths, cx))),
+                    .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.pin_dropped(paths, cx)))
+                    .into_any_element(),
             );
         }
-        // the user's folder groups, under the pins (`sidebar_groups_on`, off by default)
-        let (with_groups, _) = self.append_sidebar_groups(col, &cur, rail, p, cx);
-        col = with_groups;
-        // The folders visited last (`sidebar_recent`, off by default), in view with the pins. Not on the rail, where
-        // they all look alike.
+        // the user's folder groups, under the pins (`sidebar_groups_on`, off by default): they
+        // move with the pins
+        if cx.global::<crate::settings::Settings>().sidebar_groups_on {
+            let (groups_col, _) = self.append_sidebar_groups(v_flex().id("sb-groups-col").w_full().gap_0p5(), &cur, rail, p, cx);
+            pin_els.push(groups_col.into_any_element());
+        }
+        secs.push(("pinned", pin_els));
+        // — The folders visited last (`sidebar_recent`, off by default), in view with the pins. Not on the rail, where
+        // they all look alike. —
+        let mut recent_els: Vec<AnyElement> = Vec::new();
         let recent = cx.global::<crate::settings::Settings>().sidebar_recent;
         if recent > 0 && !rail {
             let list = crate::folder_history::listed(recent, &self.current_pins(cx));
@@ -4646,7 +4748,7 @@ impl Workspace {
             }
             let list = list.unwrap_or_default();
             if !list.is_empty() {
-                col = col.child(self.sidebar_fold(header(t!("Recent folders")), t!("Recent folders"), "recent", folded("recent"), rail, p, cx));
+                recent_els.push(self.section_head("recent", t!("Recent folders"), self.sidebar_fold(header(t!("Recent folders")), t!("Recent folders"), "recent", folded("recent"), rail, p, cx), rail, &order, cx));
             }
             let list = if folded("recent") { Vec::new() } else { list };
             for (i, dir) in list.into_iter().enumerate() {
@@ -4658,14 +4760,16 @@ impl Workspace {
                 // reading .directory files per frame is what the pins avoid), so recents keep
                 // rfiles' folder glyph while the sidebar icons setting is on
                 let item = self.sidebar_item(("sb-recent", i).into(), L::Folder, None, p.accent, rf_core::history::display_name(&dir), loc, active, None, p, cx);
-                col = col.child(
+                recent_els.push(
                     div()
                         .id(("sb-recent-tip", i))
                         .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
-                        .child(item),
+                        .child(item)
+                        .into_any_element(),
                 );
             }
         }
+        secs.push(("recent", recent_els));
         let hidden = cx.global::<crate::settings::Settings>().sidebar_hidden.clone();
         let shown = |k: &str| !hidden.iter().any(|h| h == k);
         // Linux: network shares go under Network, with the network locations (Windows keeps
@@ -4673,9 +4777,8 @@ impl Workspace {
         let (shares, drives): (Vec<_>, Vec<_>) = drives.into_iter().partition(|d| d.kind == rf_linux::DriveKind::Network);
         let drives = if shown("drives") { drives } else { Vec::new() };
         let devices = if shown("drives") { self.places.read(cx).devices.clone() } else { Vec::new() };
-        if !drives.is_empty() || !devices.is_empty() {
-            col = col.child(self.sidebar_fold(header(t!("Drives")), t!("Drives"), "drives", folded("drives"), rail, p, cx));
-        }
+        let mut drive_els: Vec<AnyElement> = Vec::new();
+        let drive_head = !drives.is_empty() || !devices.is_empty();
         let (drives, devices) = if folded("drives") { (Vec::new(), Vec::new()) } else { (drives, devices) };
         for (i, d) in drives.into_iter().enumerate() {
             let loc = Location::Path(d.root.clone());
@@ -4700,7 +4803,7 @@ impl Workspace {
             if tree {
                 self.tree_rows(&d.root, 1, &cur, &mut rows, p, cx);
             }
-            col = col.child(div().relative().child(item).children(toggle).when(ejectable, |row| {
+            drive_els.push(div().relative().child(item).children(toggle).when(ejectable, |row| {
                 row.child(
                     div().absolute().right(px(4.)).top_0().bottom_0().flex().items_center().child(
                         div()
@@ -4721,26 +4824,35 @@ impl Workspace {
                             .child(Icon::new(L::Eject).size(px(14.))),
                     ),
                 )
-            }));
-            col = col.children(rows);
+            }).into_any_element());
+            drive_els.extend(rows);
         }
         // phones and cameras: opening one mounts it through kio-fuse or gvfs, like a network place
         for (i, d) in devices.into_iter().enumerate() {
             let loc = Location::Path(PathBuf::from(&d.url));
             let active = cur == loc;
-            col = col.child(self.sidebar_item(("sb-device", i).into(), places::device_icon(&d), Some(SideThemed::Named(places::device_theme(&d))), p.text_secondary, d.name.clone(), loc, active, None, p, cx));
+            drive_els.push(self.sidebar_item(("sb-device", i).into(), places::device_icon(&d), Some(SideThemed::Named(places::device_theme(&d))), p.text_secondary, d.name.clone(), loc, active, None, p, cx).into_any_element());
         }
+        if drive_head {
+            let fold = self.sidebar_fold(header(t!("Drives")), t!("Drives"), "drives", folded("drives"), rail, p, cx);
+            drive_els.insert(0, self.section_head("drives", t!("Drives"), fold, rail, &order, cx));
+        }
+        secs.push(("drives", drive_els));
         let cloud = self.places.read(cx).cloud.clone();
-        if !cloud.is_empty() && shown("cloud") {
-            col = col.child(self.sidebar_fold(header(t!("Cloud and Linux")), t!("Cloud and Linux"), "cloud", folded("cloud"), rail, p, cx));
-        }
-        if !cloud.is_empty() && shown("cloud") && !folded("cloud") {
+        let mut cloud_els: Vec<AnyElement> = Vec::new();
+        let cloud_head = !cloud.is_empty() && shown("cloud");
+        if cloud_head && !folded("cloud") {
             for (i, c) in cloud.into_iter().enumerate() {
                 let loc = Location::Path(c.path.clone());
                 let active = cur == loc;
-                col = col.child(self.sidebar_item(("sb-cloud", i).into(), c.icon, Some(SideThemed::Folder(&c.theme)), p.accent, crate::i18n::td(&c.title), loc, active, None, p, cx));
+                cloud_els.push(self.sidebar_item(("sb-cloud", i).into(), c.icon, Some(SideThemed::Folder(&c.theme)), p.accent, crate::i18n::td(&c.title), loc, active, None, p, cx).into_any_element());
             }
         }
+        if cloud_head {
+            let fold = self.sidebar_fold(header(t!("Cloud and Linux")), t!("Cloud and Linux"), "cloud", folded("cloud"), rail, p, cx);
+            cloud_els.insert(0, self.section_head("cloud", t!("Cloud and Linux"), fold, rail, &order, cx));
+        }
+        secs.push(("cloud", cloud_els));
         let network = self.places.read(cx).network.clone();
         // servers found on the network that aren't a saved location already
         let servers: Vec<_> = self
@@ -4751,10 +4863,9 @@ impl Workspace {
             .filter(|s| !network.iter().any(|(_, t)| t.to_str().is_some_and(|t| t.trim_end_matches('/') == s.url.trim_end_matches('/'))))
             .cloned()
             .collect();
-        if (!network.is_empty() || !shares.is_empty() || !servers.is_empty()) && shown("network") {
-            col = col.child(self.sidebar_fold(header(t!("Network")), t!("Network"), "network", folded("network"), rail, p, cx));
-        }
-        if (!network.is_empty() || !shares.is_empty() || !servers.is_empty()) && shown("network") && !folded("network") {
+        let mut network_els: Vec<AnyElement> = Vec::new();
+        let net_head = (!network.is_empty() || !shares.is_empty() || !servers.is_empty()) && shown("network");
+        if net_head && !folded("network") {
             let offline = self.places.read(cx).offline.clone();
             for (i, d) in shares.into_iter().enumerate() {
                 let loc = Location::Path(d.root.clone());
@@ -4763,12 +4874,12 @@ impl Workspace {
                 let off = offline.contains_key(&d.root);
                 let note = off.then(|| div().text_xs().text_color(p.text_tertiary).child(t!("Offline")).into_any_element());
                 let icon_color = if off { p.text_tertiary } else { p.text_secondary };
-                col = col.child(self.sidebar_item(("sb-share", i).into(), places::drive_icon(&d), Some(SideThemed::Named(places::drive_theme(&d))), icon_color, crate::places::drive_name(&d), loc, active, note, p, cx));
+                network_els.push(self.sidebar_item(("sb-share", i).into(), places::drive_icon(&d), Some(SideThemed::Named(places::drive_theme(&d))), icon_color, crate::places::drive_name(&d), loc, active, note, p, cx).into_any_element());
             }
             for (i, (name, target)) in network.into_iter().enumerate() {
                 let loc = Location::Path(target);
                 let active = cur == loc;
-                col = col.child(self.sidebar_item(("sb-net", i).into(), L::Network, Some(SideThemed::Named(&["folder-remote", "network-workgroup"])), p.text_secondary, name, loc, active, None, p, cx));
+                network_els.push(self.sidebar_item(("sb-net", i).into(), L::Network, Some(SideThemed::Named(&["folder-remote", "network-workgroup"])), p.text_secondary, name, loc, active, None, p, cx).into_any_element());
             }
             for (i, sv) in servers.into_iter().enumerate() {
                 let loc = Location::Path(PathBuf::from(&sv.url));
@@ -4776,7 +4887,7 @@ impl Workspace {
                 // the protocol as a small tag at the row's end, on the name's line
                 let scheme = sv.url.split_once("://").map_or("", |(s, _)| s).to_ascii_uppercase();
                 let item = self.sidebar_item(("sb-server", i).into(), L::Server, Some(SideThemed::Named(&["network-server", "folder-remote"])), p.text_secondary, sv.name, loc, active, None, p, cx);
-                col = col.child(div().relative().child(item).when(!rail, |row| {
+                network_els.push(div().relative().child(item).when(!rail, |row| {
                     row.child(
                         div()
                             .absolute()
@@ -4787,22 +4898,34 @@ impl Workspace {
                             .items_center()
                             .child(div().px(px(5.)).rounded(px(4.)).bg(p.sidebar_bg).text_size(px(10.)).text_color(p.text_tertiary).child(scheme)),
                     )
-                }));
+                })
+                .into_any_element());
             }
         }
+        if net_head {
+            let fold = self.sidebar_fold(header(t!("Network")), t!("Network"), "network", folded("network"), rail, p, cx);
+            network_els.insert(0, self.section_head("network", t!("Network"), fold, rail, &order, cx));
+        }
+        secs.push(("network", network_els));
         // KDE Connect devices, in a section of their own after Network (independent of whether Network is shown)
-        col = self.append_kde_connect(col, &cur, rail, p, cx);
+        let mut kde_els: Vec<AnyElement> = Vec::new();
+        self.append_kde_connect(&mut kde_els, &cur, rail, p, cx);
+        secs.push(("kdeconnect", kde_els));
         // rclone cloud folders, after KDE Connect (`Settings::cloud_folders`)
-        col = self.append_cloud(col, &cur, rail, p, cx);
+        let mut cloudf_els: Vec<AnyElement> = Vec::new();
+        self.append_cloud(&mut cloudf_els, &cur, rail, p, cx);
+        secs.push(("cloudfolders", cloudf_els));
         let tag_defs = if shown("tags") { cx.global::<crate::tags::Tags>().0.defs.clone() } else { Vec::new() };
+        let mut tag_els: Vec<AnyElement> = Vec::new();
         if !tag_defs.is_empty() {
-            col = col.child(self.sidebar_fold(header(t!("Tags")), t!("Tags"), "tags", folded("tags"), rail, p, cx));
+            let fold = self.sidebar_fold(header(t!("Tags")), t!("Tags"), "tags", folded("tags"), rail, p, cx);
+            tag_els.push(self.section_head("tags", t!("Tags"), fold, rail, &order, cx));
         }
         let tag_defs = if folded("tags") { Vec::new() } else { tag_defs };
         for d in tag_defs {
             let loc = Location::Tag(d.id);
             let active = cur == loc;
-            col = col.child(self.sidebar_item(
+            tag_els.push(self.sidebar_item(
                 ("sb-tag", d.id as usize).into(),
                 L::Tag,
                 // no theme icon here: a tag's colour is the point of it
@@ -4814,7 +4937,19 @@ impl Workspace {
                 None,
                 p,
                 cx,
-            ));
+            )
+            .into_any_element());
+        }
+        secs.push(("tags", tag_els));
+        // the sections in the user's order (Settings › Appearance: drag a heading onto another),
+        // then the fixed tail below them
+        let mut by_key = secs;
+        for key in order {
+            if let Some(ix) = by_key.iter().position(|(k, _)| *k == key) {
+                for el in std::mem::take(&mut by_key[ix].1) {
+                    col = col.child(el);
+                }
+            }
         }
         col = col.child(div().h_2());
         let trash = self.sidebar_item(
@@ -5684,6 +5819,8 @@ pub(crate) fn expand_env(s: &str) -> String {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // a heartbeat for the freeze watchdog: every drawn frame counts as a living UI
+        crate::freeze_watch::beat();
         {
             static FIRST: std::sync::Once = std::sync::Once::new();
             FIRST.call_once(|| crate::start_mark("first render"));

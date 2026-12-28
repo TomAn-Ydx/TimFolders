@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 pub enum Pick<'a> {
     /// Open an existing file; filters are (label, pattern) pairs like ("Ayar dosyası", "*.toml").
     File { filters: &'a [(&'a str, &'a str)] },
-    /// Choose a folder.
-    Folder,
+    /// Choose a folder. `initial` is where the chooser opens (a folder that isn't there
+    /// is left to the chooser's own judgement).
+    Folder { initial: Option<&'a Path> },
     /// Save as `default_name`.
     Save { filters: &'a [(&'a str, &'a str)], default_name: &'a str },
 }
@@ -20,7 +21,13 @@ pub fn pick(_owner: crate::Opaque, title: &str, kind: Pick<'_>) -> Option<PathBu
     let r = futures::executor::block_on(async {
         let request = match kind {
             Pick::File { filters: f } => SelectedFiles::open_file().title(title).modal(true).filters(filters(f)).send().await,
-            Pick::Folder => SelectedFiles::open_file().title(title).modal(true).directory(true).send().await,
+            Pick::Folder { initial } => {
+                let mut b = SelectedFiles::open_file().title(title).modal(true).directory(true);
+                if let Some(p) = initial {
+                    b = b.current_folder(p)?;
+                }
+                b.send().await
+            }
             Pick::Save { filters: f, default_name } => {
                 let mut b = SelectedFiles::save_file().title(title).modal(true).current_name(default_name).current_folder(&home)?;
                 for x in filters(f) {

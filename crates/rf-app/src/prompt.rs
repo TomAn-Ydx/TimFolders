@@ -72,6 +72,22 @@ pub struct Check {
     pub on: Rc<std::cell::Cell<bool>>,
 }
 
+/// A dropdown row: a select box field over a long list (a cloud provider's, say). The caller
+/// keeps the `selected` cell and reads it in its button handler; `options` is asked when the
+/// field opens and returns one (label, picture) pair per option — the picture optional, a
+/// logo or glyph drawn before the label. Picking an option updates `selected` and redraws.
+pub struct Select {
+    pub id: SharedString,
+    /// The small label above the field.
+    pub label: SharedString,
+    /// Which option is chosen.
+    pub selected: Rc<std::cell::Cell<usize>>,
+    /// The field's text for the chosen index.
+    pub field: Rc<dyn Fn(usize) -> SharedString>,
+    /// The options, asked when the field opens.
+    pub options: Rc<dyn Fn() -> Vec<(SharedString, Option<crate::select_box::Pic>)>>,
+}
+
 impl Check {
     pub fn new(label: impl Into<SharedString>, on: bool) -> Self {
         Self { label: label.into(), on: Rc::new(std::cell::Cell::new(on)) }
@@ -90,6 +106,7 @@ pub struct DialogView {
     area: Option<Entity<TextareaState>>,
     choices: Vec<Choice>,
     checks: Vec<Check>,
+    selects: Vec<Select>,
     buttons: Vec<Button>,
     focus: FocusHandle,
     _sub: Option<Subscription>,
@@ -120,7 +137,7 @@ pub fn show_with(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show_inner(title, message, input, false, choices, Vec::new(), buttons, window, cx)
+    show_inner(title, message, input, false, choices, Vec::new(), Vec::new(), buttons, window, cx)
 }
 
 /// `show_with` plus checkbox rows under the option rows, and a status line a background task
@@ -135,12 +152,24 @@ pub fn show_checked(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show_inner(title, message, input, false, choices, checks, buttons, window, cx)
+    show_inner(title, message, input, false, choices, checks, Vec::new(), buttons, window, cx)
+}
+
+/// `show` plus dropdown rows ([`Select`]) — for lists too long for a segmented control.
+pub fn show_select(
+    title: impl Into<SharedString>,
+    message: Option<String>,
+    selects: Vec<Select>,
+    buttons: Vec<Button>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    show_inner(title, message, None, false, Vec::new(), Vec::new(), selects, buttons, window, cx)
 }
 
 /// A dialog whose text box hides what is typed (passwords).
 pub fn show_secret(title: impl Into<SharedString>, message: Option<String>, placeholder: String, buttons: Vec<Button>, window: &mut Window, cx: &mut App) {
-    show_inner(title, message, Some((String::new(), placeholder)), true, Vec::new(), Vec::new(), buttons, window, cx)
+    show_inner(title, message, Some((String::new(), placeholder)), true, Vec::new(), Vec::new(), Vec::new(), buttons, window, cx)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -151,6 +180,7 @@ fn show_inner(
     masked: bool,
     choices: Vec<Choice>,
     checks: Vec<Check>,
+    selects: Vec<Select>,
     buttons: Vec<Button>,
     window: &mut Window,
     cx: &mut App,
@@ -186,6 +216,7 @@ fn show_inner(
             area: None,
             choices,
             checks,
+            selects,
             buttons,
             focus: cx.focus_handle(),
             _sub: sub,
@@ -215,6 +246,7 @@ pub fn show_lines(title: impl Into<SharedString>, message: Option<String>, place
             area: Some(area),
             choices: Vec::new(),
             checks: Vec::new(),
+            selects: Vec::new(),
             buttons,
             focus: cx.focus_handle(),
             _sub: None,
@@ -266,27 +298,12 @@ impl DialogView {
         }
     }
 
-    /// The selected option of the `ix`th [`Choice`].
-    pub fn choice_ix(&self, ix: usize) -> usize {
-        self.choices.get(ix).map(|c| c.selected.get()).unwrap_or(0)
-    }
-
     /// Replaces the options of the `ix`th [`Choice`] and puts the selection back on the first.
     pub fn set_options(&mut self, ix: usize, options: Vec<SharedString>) {
         if let Some(c) = self.choices.get_mut(ix) {
             c.options = options;
             c.selected.set(0);
         }
-    }
-
-    /// The text box value ("" when the dialog has none).
-    pub fn input_text(&self, cx: &App) -> String {
-        self.input.as_ref().map(|i| i.read(cx).value().to_string()).unwrap_or_default()
-    }
-
-    /// Whether the `ix`th [`Check`] is ticked.
-    pub fn check_on(&self, ix: usize) -> bool {
-        self.checks.get(ix).is_some_and(|c| c.on.get())
     }
 
     /// Whether a button started work that the dialog is waiting for.
@@ -424,6 +441,40 @@ impl Render for DialogView {
                     .child(div().text_sm().child(k.label.clone())),
             );
         }
+        let mut select_rows = Vec::new();
+        for s in self.selects.iter() {
+            let weak = cx.entity().downgrade();
+            let cell = s.selected.clone();
+            let options = s.options.clone();
+            let id = s.id.clone();
+            let label = s.label.clone();
+            let shown = (s.field)(cell.get());
+            // each option's run updates the cell and redraws this dialog, so the field
+            // shows what is chosen; the select box's own machinery does the rest
+            let choices = move |_app: &App| {
+                let mut out = Vec::new();
+                for (ix, (label, icon)) in options().into_iter().enumerate() {
+                    let (cell, weak) = (cell.clone(), weak.clone());
+                    let mut c = crate::select_box::Choice::new(label, cell.get() == ix, move |_window: &mut Window, cx: &mut App| {
+                        cell.set(ix);
+                        if let Some(v) = weak.upgrade() {
+                            let _ = v.update(cx, |_, cx| cx.notify());
+                        }
+                    });
+                    if let Some(ic) = icon {
+                        c = c.with_icon(ic);
+                    }
+                    out.push(c);
+                }
+                out
+            };
+            select_rows.push(
+                v_flex()
+                    .gap_1()
+                    .child(div().text_xs().text_color(p.text_secondary).child(label))
+                    .child(crate::select_box::select_box(id, &p, shown, choices)),
+            );
+        }
         div()
             .id("dialog-layer")
             .absolute()
@@ -485,6 +536,7 @@ impl Render for DialogView {
                                     .child(Textarea::new(a).appearance(false).h_full())
                             }))
                             .children(self.error.clone().map(|e| div().text_xs().text_color(p.danger).child(e)))
+                            .children(select_rows)
                             .children(choice_rows)
                             .children(check_rows)
                             .children(self.status.clone().map(|s| div().text_sm().text_color(p.text_secondary).child(s)))

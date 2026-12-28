@@ -902,7 +902,7 @@ pub fn copy_pick(cx: &mut App, sources: Vec<std::path::PathBuf>) {
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
     let title = t!("Copy to a folder").to_string();
     rf_linux::sta::run(move |owner| {
-        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder));
+        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder { initial: None }));
     });
     cx.spawn(async move |cx| {
         let Ok(Some(dest)) = rx.await else { return };
@@ -916,7 +916,7 @@ pub fn move_pick(cx: &mut App, sources: Vec<std::path::PathBuf>) {
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
     let title = t!("Move to a folder").to_string();
     rf_linux::sta::run(move |owner| {
-        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder));
+        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder { initial: None }));
     });
     cx.spawn(async move |cx| {
         let Ok(Some(dest)) = rx.await else { return };
@@ -932,7 +932,7 @@ pub fn extract_pick(cx: &mut App, archives: Vec<std::path::PathBuf>) {
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
     let title = t!("Folder to extract to").to_string();
     rf_linux::sta::run(move |owner| {
-        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder));
+        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder { initial: None }));
     });
     cx.spawn(async move |cx| {
         let Ok(Some(dir)) = rx.await else { return };

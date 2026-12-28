@@ -7812,5 +7812,215 @@
   "id": "97aee325",
   "en": "Paired KDE Connect devices in their own sidebar section",
   "new": true
+ },
+ {
+  "id": "de3d3bb0",
+  "en": "rclone isn't installed — install it on the Cloud Folders page",
+  "new": true
+ },
+ {
+  "id": "d11b347a",
+  "en": "Couldn't write the system-start service",
+  "new": true
+ },
+ {
+  "id": "30081de0",
+  "en": "systemd isn't answering — the folder can't mount at system start",
+  "new": true
+ },
+ {
+  "id": "8a2ad816",
+  "en": "The system-start service didn't bring the mount up",
+  "new": true
+ },
+ {
+  "id": "d0467afa",
+  "en": "Saved the auto-mount of {name}.",
+  "new": true
+ },
+ {
+  "id": "28444785",
+  "en": "Cloud Folder name",
+  "new": true
+ },
+ {
+  "id": "3ade9556",
+  "en": "rclone lists no providers.",
+  "new": true
+ },
+ {
+  "id": "1e3f160c",
+  "en": "Choose the folder to mount at",
+  "new": true
+ },
+ {
+  "id": "07ccc320",
+  "en": "Mount point",
+  "new": true
+ },
+ {
+  "id": "e8b119d3",
+  "en": "Auto mount",
+  "new": true
+ },
+ {
+  "id": "213e90fa",
+  "en": "Try again",
+  "new": true
+ },
+ {
+  "id": "668c1bf4",
+  "en": "Nothing is cached: reads and writes go straight to the cloud. Some apps can't open a file for both reading and writing.",
+  "new": true
+ },
+ {
+  "id": "95f72b55",
+  "en": "Like off, but files opened for both reading and writing are buffered on disk. Uses very little extra disk.",
+  "new": true
+ },
+ {
+  "id": "b4d81157",
+  "en": "Writes are buffered on disk and uploaded in the background; reads go straight to the cloud. All normal operations work.",
+  "new": true
+ },
+ {
+  "id": "46e3e403",
+  "en": "Everything read or written is cached on disk — only the parts actually downloaded. Most compatible, fastest to revisit, most disk.",
+  "new": true
+ },
+ {
+  "id": "0b3ff383",
+  "en": "Cloud Folders",
+  "new": true
+ },
+ {
+  "id": "63a6c0da",
+  "en": "Not responding — try again",
+  "new": true
+ },
+ {
+  "id": "00e17bd2",
+  "en": "The listing hasn't come back: the cloud folder's mount may be asleep or stuck. Remount it under Settings › Cloud Folders, then try again.",
+  "new": true
+ },
+ {
+  "id": "79edda15",
+  "en": "The listing hasn't come back: the folder may be on a share that's away.",
+  "new": true
+ },
+ {
+  "id": "958e5593",
+  "en": "Cloud server not responding",
+  "new": true
+ },
+ {
+  "id": "d1ef57e8",
+  "en": "This folder isn't answering",
+  "new": true
+ },
+ {
+  "id": "bee4d0d0",
+  "en": "Sync Status",
+  "new": true
+ },
+ {
+  "id": "0a130160",
+  "en": "Folders on cloud accounts mounted through rclone (Settings → Cloud Folders)",
+  "new": true
+ },
+ {
+  "id": "cd32e832",
+  "en": "Only applies to cloud folders: shows how their files sync.",
+  "new": true
+ },
+ {
+  "id": "45c5d111",
+  "en": "Cloud Folders in the sidebar",
+  "new": true
+ },
+ {
+  "id": "2e529cc0",
+  "en": "Couldn't read rclone's providers",
+  "new": true
+ },
+ {
+  "id": "848c8620",
+  "en": "required",
+  "new": true
+ },
+ {
+  "id": "ab3fc4c6",
+  "en": "Enter {name}",
+  "new": true
+ },
+ {
+  "id": "b643c704",
+  "en": "Service",
+  "new": true
+ },
+ {
+  "id": "16970f4f",
+  "en": "Account name",
+  "new": true
+ },
+ {
+  "id": "8b85c350",
+  "en": "Setting up the account…",
+  "new": true
+ },
+ {
+  "id": "4309086b",
+  "en": "(default)",
+  "new": true
+ },
+ {
+  "id": "fe5db85a",
+  "en": "Leave the fields empty to log in with your browser.",
+  "new": true
+ },
+ {
+  "id": "55edebd2",
+  "en": "Login",
+  "new": true
+ },
+ {
+  "id": "b8b97636",
+  "en": "After connecting, choose the folder to map right here.",
+  "new": true
+ },
+ {
+  "id": "f2a16223",
+  "en": "Checking the account…",
+  "new": true
+ },
+ {
+  "id": "1eb4158c",
+  "en": "Advanced settings",
+  "new": true
+ },
+ {
+  "id": "1ccdc6ec",
+  "en": "Auth failed",
+  "new": true
+ },
+ {
+  "id": "38eec8dc",
+  "en": "Authorized",
+  "new": true
+ },
+ {
+  "id": "7b72cfa5",
+  "en": "Click here to login",
+  "new": true
+ },
+ {
+  "id": "875084f4",
+  "en": "Click here to login with {service}",
+  "new": true
+ },
+ {
+  "id": "353e0d45",
+  "en": "Options",
+  "new": true
  }
 ]

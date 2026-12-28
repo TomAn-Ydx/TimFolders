@@ -184,14 +184,110 @@ pub fn lsdirs(bin: &Path, remote_path: &str) -> Result<Vec<String>> {
     Ok(dirs)
 }
 
-/// The pid file a mount's daemon writes: keyed by the mount point's hash, so any folder
-/// name fits and remounting the same folder reuses the file.
-fn pid_file(dir: &Path) -> Result<PathBuf> {
-    use sha1::Digest as _;
-    let mut h = sha1::Sha1::new();
-    h.update(dir.to_string_lossy().as_bytes());
-    let base = dirs::cache_dir().ok_or_else(|| anyhow!("no cache folder for the mount's pid file"))?;
-    Ok(base.join("rfiles").join("rclone").join(format!("{:x}", h.finalize())).with_extension("pid"))
+/// How a [`run_logged`] run ended: whether rclone succeeded, and the last thing it said
+/// that isn't a notice — the failure message for the window to show.
+pub struct Logged {
+    pub ok: bool,
+    pub tail: String,
+}
+
+/// Runs rclone with its log streamed into the ring [`auth_url_now`] reads — so a browser
+/// sign-in link shows up while rclone waits for it, not only once it's over — and waits
+/// for it to finish, killing it when `cancel` is set or `timeout` passes. The arguments
+/// carry the account's settings, passwords included: `config create` takes them as
+/// `key=value` pairs, and that one call is the whole account — no conversation, no
+/// questions back. Blocks on the network and on the user's browser: worker threads only.
+pub fn run_logged(bin: &Path, args: &[&str], cancel: &AtomicBool, timeout: Duration) -> Result<Logged> {
+    clear_logs();
+    let mut c = sandbox::tool(bin, &[]);
+    c.args(args);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = c.spawn().context("couldn't start rclone")?;
+    let err = child.stderr.take().context("no output from rclone")?;
+    // a full stderr pipe would stall rclone: drain it into the ring [`auth_url_now`]
+    // reads, keeping the last lines that aren't notices for the failure message
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("rclone-drain".into())
+        .spawn(move || {
+            let mut reader = std::io::BufReader::new(err);
+            let mut line = String::new();
+            let mut tail: VecDeque<String> = VecDeque::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        let l = line.trim_end().to_string();
+                        note_log(&l);
+                        tail.push_back(l);
+                        while tail.len() > 30 {
+                            tail.pop_front();
+                        }
+                    }
+                }
+            }
+            let tail = tail.iter().filter(|l| !l.is_empty() && !l.contains("NOTICE:")).cloned().collect::<Vec<_>>().join("\n");
+            let _ = tx.send(tail);
+        })
+        .context("no thread to drain rclone")?;
+    // wait, watching the cancel flag and the deadline: killing rclone closes its log,
+    // and the drain ends with it
+    let start = Instant::now();
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("stopped");
+        }
+        if start.elapsed() > timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("rclone took too long");
+        }
+        if let Some(st) = child.try_wait().context("couldn't wait for rclone")? {
+            break st;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let tail = rx.recv().unwrap_or_default();
+    Ok(Logged { ok: status.success(), tail })
+}
+
+/// Deletes an account by name — the one-shot `rclone config delete`, the cleanup for a
+/// setup that didn't finish. Non-interactive with a closed stdin (rclone takes the
+/// silence as the answer to its confirmation; verified). Blocks briefly: worker threads.
+pub fn config_delete(bin: &Path, name: &str) -> Result<()> {
+    let mut c = sandbox::tool(bin, &[]);
+    c.args(["config", "delete", name]);
+    let r = tool::run(c, Duration::from_secs(30))?;
+    if !r.ok {
+        bail!("{}", explain(&r, &format!("couldn't delete the account {name}")));
+    }
+    Ok(())
+}
+
+/// Everything rclone knows about its backends, option schemas included — the JSON that
+/// feeds [`provider_list`], straight off the command line. Blocks briefly: worker threads.
+pub fn providers_cli(bin: &Path) -> Result<serde_json::Value> {
+    let mut c = sandbox::tool(bin, &[]);
+    c.args(["config", "providers"]);
+    let r = tool::run(c, Duration::from_secs(30))?;
+    if !r.ok {
+        bail!("{}", explain(&r, "rclone couldn't list its providers"));
+    }
+    let v: serde_json::Value = serde_json::from_slice(&r.stdout).context("rclone's provider list isn't JSON")?;
+    Ok(wrap_providers(v))
+}
+
+/// The command line prints the providers as a bare array; [`provider_list`] reads the
+/// setup server's `{"providers": […]}`. Wrap the array so both feed it. Pure; unit-tested.
+fn wrap_providers(v: serde_json::Value) -> serde_json::Value {
+    if v.is_array() {
+        serde_json::json!({ "providers": v })
+    } else {
+        v
+    }
 }
 
 /// Mounts `remote_path` (`gdrive:Photos`) on `dir` — rclone's own daemon, so the mount
@@ -204,12 +300,10 @@ pub fn mount(bin: &Path, remote_path: &str, dir: &Path, vfs_cache: &str, extra: 
         bail!("{remote_path} isn't a remote: put the account name in front, like drive:Photos");
     }
     std::fs::create_dir_all(dir).with_context(|| format!("couldn't create {}", dir.display()))?;
-    let pid = pid_file(dir)?;
-    if let Some(parent) = pid.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
     let mut c = sandbox::tool(bin, &[]);
-    c.args(["mount", "--daemon", "--pid-file"]).arg(&pid);
+    // rclone has no --pid-file: --daemon alone is the whole daemon story, and unmount
+    // asks FUSE, so nothing reads a pid file
+    c.args(["mount", "--daemon"]);
     if !vfs_cache.is_empty() {
         c.arg(format!("--vfs-cache-mode={vfs_cache}"));
     }
@@ -666,15 +760,35 @@ impl Drop for Daemon {
     }
 }
 
-/// A backend rclone can set an account up for ("drive", "ftp", …).
+/// A backend rclone can set an account up for ("drive", "ftp", …), with the options its
+/// own setup would ask — the add window lays them out as the form's fields.
 #[derive(Clone)]
 pub struct Provider {
     pub name: String,
     pub description: String,
+    pub options: Vec<ProviderOption>,
+}
+
+/// One option of a backend's setup form: what rclone calls it, what it defaults to, and
+/// how a form should draw it — a secret text box, a tick box, …
+#[derive(Clone)]
+pub struct ProviderOption {
+    pub name: String,
+    pub help: String,
+    pub default: String,
+    pub required: bool,
+    pub is_password: bool,
+    pub advanced: bool,
+    pub hidden: bool,
+    /// rclone's own type: "string", "int", "bool", …
+    pub kind: String,
+    /// The pick-list of an option (`Examples` in rclone's JSON), if it has one — a form
+    /// draws these as a dropdown instead of a text box.
+    pub choices: Vec<(String, String)>,
 }
 
 /// The backends out of `config/providers` (pure; unit-tested): hidden and malformed
-/// entries are dropped, rclone's own order kept.
+/// entries are dropped, rclone's own order kept; each carries its option schema.
 pub fn provider_list(reply: &serde_json::Value) -> Vec<Provider> {
     let mut out = Vec::new();
     for p in reply.get("providers").and_then(|p| p.as_array()).into_iter().flatten() {
@@ -688,9 +802,37 @@ pub fn provider_list(reply: &serde_json::Value) -> Vec<Provider> {
             continue;
         }
         let description = p.get("Description").and_then(|d| d.as_str()).filter(|d| !d.is_empty()).unwrap_or(name);
-        out.push(Provider { name: name.to_string(), description: description.to_string() });
+        let options = p.get("Options").and_then(|o| o.as_array()).into_iter().flatten().filter_map(option).collect();
+        out.push(Provider { name: name.to_string(), description: description.to_string(), options });
     }
     out
+}
+
+/// One option of a backend's form, out of `config/providers`. Pure; unit-tested.
+fn option(o: &serde_json::Value) -> Option<ProviderOption> {
+    let name = o.get("Name").and_then(|n| n.as_str()).filter(|n| !n.is_empty())?;
+    let default = o
+        .get("DefaultStr")
+        .and_then(|d| d.as_str())
+        .map(str::to_string)
+        .or_else(|| scalar(o.get("Default")))
+        .unwrap_or_default();
+    let hidden = match o.get("Hide") {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(v) => v.as_u64().is_some_and(|h| h != 0),
+        None => false,
+    };
+    Some(ProviderOption {
+        name: name.to_string(),
+        help: o.get("Help").and_then(|h| h.as_str()).unwrap_or_default().to_string(),
+        default,
+        required: o.get("Required").and_then(|r| r.as_bool()).unwrap_or(false),
+        is_password: o.get("IsPassword").and_then(|r| r.as_bool()).unwrap_or(false),
+        advanced: o.get("Advanced").and_then(|r| r.as_bool()).unwrap_or(false),
+        hidden,
+        kind: o.get("Type").and_then(|t| t.as_str()).unwrap_or("string").to_string(),
+        choices: examples(o),
+    })
 }
 
 /// One question of the setup form: what to ask, and with which widget.
@@ -720,7 +862,7 @@ fn scalar(v: Option<&serde_json::Value>) -> Option<String> {
 /// Whether a field deserves a hidden input: rclone's own flag, or a name that says it.
 /// (`Sensitive` isn't used for this — it flags hosts too, and typing a host should
 /// stay readable.) Pure; unit-tested.
-fn looks_secret(name: &str, is_password: bool) -> bool {
+pub fn looks_secret(name: &str, is_password: bool) -> bool {
     is_password
         || ["secret", "password", "pass", "token", "key", "credential"]
             .iter()
@@ -930,6 +1072,19 @@ mod tests {
         let list = provider_list(&reply);
         assert_eq!(list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["ftp", "s3"]);
         assert_eq!(list[1].description, "Amazon S3");
+    }
+
+    #[test]
+    fn the_cli_provider_array_feeds_the_same_list() {
+        // `rclone config providers` prints a bare array; the setup server prints an
+        // object — the wrap makes both feed `provider_list` the same way
+        let cli = serde_json::json!([{"Name": "ftp", "Description": "FTP", "Options": [{"Name": "host", "Required": true}]}]);
+        let list = provider_list(&wrap_providers(cli));
+        assert_eq!(list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["ftp"]);
+        assert_eq!(list[0].options[0].name, "host");
+        // an object passes through untouched
+        let rc = serde_json::json!({"providers": [{"Name": "smb"}]});
+        assert_eq!(wrap_providers(rc.clone()), rc);
     }
 
     #[test]

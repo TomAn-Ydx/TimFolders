@@ -50,7 +50,7 @@ const PAGES: [(Page, L, &str); 13] = [
     (Page::DragDrop, L::Move, "Drag and drop"),
     (Page::Actions, L::Keyboard, "Actions"),
     (Page::Tags, L::Tag, "Tags"),
-    (Page::Cloud, L::Cloud, "Cloud folders"),
+    (Page::Cloud, L::Cloud, "Cloud Folders"),
     (Page::Look, L::Eye, "DirectLook"),
     (Page::Dev, L::SquareTerminal, "Developer tools"),
     (Page::Advanced, L::Wrench, "Advanced"),
@@ -1759,8 +1759,8 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 })),
                 sub(
                     &pp,
-                    t!("Cloud folders"),
-                    Some(t!("Folders on cloud accounts mounted through rclone (Settings → Cloud folders)")),
+                    t!("Cloud Folders"),
+                    Some(t!("Folders on cloud accounts mounted through rclone (Settings → Cloud Folders)")),
                     switch("sb-cloudfolders", &pp, shown("cloudfolders"), {
                         let on = shown("cloudfolders");
                         move |_, cx| settings::update(cx, |s| show_section(s, "cloudfolders", !on))
@@ -2306,7 +2306,7 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 (t!("Size"), c.size, |s, v| s.columns.size = v),
                 (t!("File tag"), c.tags, |s, v| s.columns.tags = v),
                 (t!("Git status"), c.git, |s, v| s.columns.git = v),
-                (t!("Sync status"), c.sync, |s, v| s.columns.sync = v),
+                (t!("Sync"), c.sync, |s, v| s.columns.sync = v),
                 (t!("Last commit message"), c.git_message, |s, v| s.columns.git_message = v),
                 (t!("Commit author"), c.git_author, |s, v| s.columns.git_author = v),
                 (t!("Commit date"), c.git_date, |s, v| s.columns.git_date = v),
@@ -2315,12 +2315,23 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 (t!("Group"), c.group, |s, v| s.columns.group = v),
                 (t!("Permissions"), c.permissions, |s, v| s.columns.permissions = v),
             ];
-            rows.into_iter()
-                .enumerate()
-                // the sync status is OneDrive's (cloud placeholders): Windows only
-                .filter(|(_, (label, _, _))| *label != t!("Sync status"))
-                .map(|(i, (label, on, set))| sub(&pp, label, None, switch(("col-sw", i), &pp, on, move |_, cx| settings::update(cx, |s| set(s, !on)))))
-                .collect()
+            let mut out: Vec<AnyElement> = Vec::new();
+            for (i, (label, on, set)) in rows.into_iter().enumerate() {
+                out.push(sub(&pp, label, None, switch(("col-sw", i), &pp, on, move |_, cx| settings::update(cx, |s| set(s, !on)))));
+                // the little note under the sync switch: the column speaks only about cloud folders
+                if label == t!("Sync") {
+                    out.push(
+                        div()
+                            .px_4()
+                            .pb_1()
+                            .text_xs()
+                            .text_color(p.text_secondary)
+                            .child(t!("Only applies to cloud folders: shows how their files sync."))
+                            .into_any_element(),
+                    );
+                }
+            }
+            out
         },
         cx,
     ));
@@ -2933,7 +2944,7 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let head = card_body(
         p,
         L::Cloud,
-        t!("Cloud folders").into(),
+        t!("Cloud Folders").into(),
         Some(
             t!("Folders on cloud accounts — Google Drive, OneDrive, SFTP and more — mounted as ordinary folders by rclone.")
                 .to_string()
@@ -2969,17 +2980,6 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         let busy = st.busy.contains(&f.name);
         let shown = f.name.clone();
         let where_ = format!("{} → {}{}", f.remote, f.mount_point.display(), if f.enabled { String::new() } else { format!(" · {}", t!("hidden from the sidebar")) });
-        let mount_btn = if mounted {
-            button(("cloud-um", i), p, t!("Unmount"), {
-                let n = shown.clone();
-                move |_, cx| cloud::unmount(&n, cx)
-            })
-        } else {
-            button(("cloud-m", i), p, t!("Mount"), {
-                let n = shown.clone();
-                move |_, cx| cloud::mount(&n, None, cx)
-            })
-        };
         list = list.child(
             h_flex()
                 .min_h(px(48.))
@@ -3013,15 +3013,26 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                                 .child(where_),
                         ),
                 )
-                // a running mount/unmount shows a spinner instead of its button
+                // mounted or not, as one switch per folder: on means mounted, off means
+                // not — flipping it mounts or unmounts. A running mount/unmount shows a
+                // spinner in its place.
                 .child(if busy {
                     Icon::new(L::LoaderCircle).size(px(16.)).text_color(p.text_tertiary).into_any_element()
                 } else {
-                    mount_btn
+                    switch(("cloud-mount", i), p, mounted, {
+                        let n = shown.clone();
+                        move |_, cx| {
+                            if mounted {
+                                cloud::unmount(&n, cx)
+                            } else {
+                                cloud::mount(&n, None, cx)
+                            }
+                        }
+                    })
                 })
                 .child(button(("cloud-edit", i), p, t!("Edit"), {
                     let n = shown.clone();
-                    move |window, cx| cloud::edit_dialog(&n, window, cx)
+                    move |window, cx| crate::cloud_edit::open(&n, window, cx)
                 }))
                 .child(button(("cloud-move", i), p, t!("Move…"), {
                     let n = shown.clone();
@@ -3049,9 +3060,12 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         .px_4()
         .py_3()
         .gap_3()
-        .child(button("cloud-new", p, t!("New cloud folder"), |window, cx| cloud::add_dialog(window, cx)))
-        .when(!st.stray.is_empty(), |d| {
-            d.child(button("cloud-adopt", p, t!("Adopt an existing mount"), |window, cx| cloud::adopt_dialog(window, cx)))
+        .child(button("cloud-new", p, t!("New cloud folder"), |window, cx| crate::cloud_add::open(window, cx)))
+        // always there, but inactive while every mount already has a cloud folder
+        .child(if st.stray.is_empty() {
+            disabled_button("cloud-adopt", p, t!("Adopt an existing mount"))
+        } else {
+            button("cloud-adopt", p, t!("Adopt an existing mount"), |window, cx| cloud::adopt_dialog(window, cx))
         })
         .when(st.bin.is_some() && unmounted > 1, |d| d.child(button("cloud-all", p, t!("Mount all"), |_, cx| cloud::mount_all(cx))));
     let in_sidebar = !s.sidebar_hidden.iter().any(|h| h == "cloudfolders");
@@ -3067,7 +3081,7 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         card(
             p,
             L::PanelLeft,
-            t!("Cloud folders in the sidebar"),
+            t!("Cloud Folders in the sidebar"),
             Some(t!("One row per folder under a section of its own; an unmounted row opens after mounting it.")),
             sw("cloudfolders-sidebar", p, in_sidebar, |s, v| show_section(s, "cloudfolders", v)),
         ),
@@ -3079,8 +3093,15 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
 fn cloud_move_dialog(name: &str, cx: &mut App) {
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
     let title = t!("New place for the mount").to_string();
+    // the chooser opens where the mount is now
+    let initial = cx
+        .global::<crate::settings::Settings>()
+        .cloud_folders
+        .iter()
+        .find(|f| f.name == name)
+        .map(|f| f.mount_point.clone());
     rf_linux::sta::run(move |owner| {
-        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder));
+        let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder { initial: initial.as_deref() }));
     });
     let name = name.to_string();
     cx.spawn(async move |cx| {
@@ -3805,7 +3826,7 @@ fn index_exclusions(p: &Palette, s: &Settings) -> AnyElement {
                         let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
                         let title = t!("Folder to leave out of the index").to_string();
                         rf_linux::sta::run(move |owner| {
-                            let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder));
+                            let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder { initial: None }));
                         });
                         cx.spawn(async move |cx| {
                             let Ok(Some(dir)) = rx.await else { return };

@@ -789,6 +789,11 @@ pub struct FolderView {
     git_soon: Option<Task<()>>,
     /// Re-renders once a load has been running for a while (shows the "loading" placeholder).
     _slow_task: Option<Task<()>>,
+    /// The listing has outlasted [`STALL_LOAD`] without coming back (a cloud mount asleep
+    /// or stuck, a share away): the pane stops spinning and says so, with a retry.
+    stalled: bool,
+    /// The timer that sets [`stalled`](Self::stalled) for the current load.
+    _stall_task: Option<Task<()>>,
     /// Where a left-button press started on a row (for drag-out detection).
     drag_origin: Option<Point<Pixels>>,
     /// Rubber-band selection in list-content coordinates.
@@ -988,6 +993,8 @@ impl FolderView {
             git_last: None,
             git_soon: None,
             _slow_task: None,
+            stalled: false,
+            _stall_task: None,
         };
         // Linux: a tab or window that starts at a drive or network location to mount (from
         // the command line, another app, the sidebar's "open in new tab") starts at Home and
@@ -1702,7 +1709,8 @@ impl FolderView {
         // nothing to list: why, where the rows would be
         let note = (count == 0).then(|| {
             if self.loading {
-                (self.load_started.elapsed() >= SLOW_LOAD).then(|| t!("Loading…").to_string())
+                (self.load_started.elapsed() >= SLOW_LOAD)
+                    .then(|| if self.stalled { t!("Not responding — try again").to_string() } else { t!("Loading…").to_string() })
             } else if self.filter.query.is_empty() {
                 Some(t!("This folder is empty").to_string())
             } else {
@@ -2018,6 +2026,21 @@ impl FolderView {
                 cx.background_executor().timer(SLOW_LOAD).await;
                 let _ = this.update(cx, |v, cx| {
                     if v.loading {
+                        cx.notify();
+                    }
+                });
+            }));
+            // a listing that hasn't come back within STALL_LOAD gets the "not answering"
+            // state with a retry — an endless spinner told the user nothing when a cloud
+            // mount was asleep or stuck (the GUI itself stays free either way: the listing
+            // runs off the UI thread, but waiting forever on one is not a state)
+            self.stalled = false;
+            let generation = self.generation;
+            self._stall_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(STALL_LOAD).await;
+                let _ = this.update(cx, |v, cx| {
+                    if v.loading && v.generation == generation {
+                        v.stalled = true;
                         cx.notify();
                     }
                 });
@@ -2340,6 +2363,7 @@ impl FolderView {
                 Msg::Done(r) => {
                     done = true;
                     self.loading = false;
+                    self.stalled = false;
                     self.apply_adaptive();
                     self.load_ms = Some(self.load_started.elapsed().as_millis());
                     if trace_live() {
@@ -5047,15 +5071,19 @@ impl FolderView {
     fn visible_cols(&self, cx: &App) -> Cols {
         let c = &cx.global::<crate::settings::Settings>().columns;
         const PINNED: u32 = 0x80000;
+        // the column talks about sync state, so it shows where there is any: a folder with
+        // cloud entries (placeholders or pinned — a sync client's), or one of the user's own
+        // cloud folders, whose files are all "on this device" under an rclone mount
         let cloud = c.sync && self.location().path().is_some() && {
-            match self.cloud_cache.get() {
+            let cloud_entries = match self.cloud_cache.get() {
                 Some((g, any)) if g == self.entries_gen => any,
                 _ => {
                     let any = self.entries.iter().any(|e| e.is_cloud_placeholder() || e.attrs & PINNED != 0);
                     self.cloud_cache.set(Some((self.entries_gen, any)));
                     any
                 }
-            }
+            };
+            cloud_entries || self.location().path().is_some_and(|p| cx.global::<crate::settings::Settings>().cloud_folders.iter().any(|f| p.starts_with(&f.mount_point)))
         };
         let w = self.col_widths(cx);
         // every column that's on and makes sense here is shown: what doesn't fit the pane is
@@ -5234,7 +5262,7 @@ impl FolderView {
             cells.push((ColKey::Git, cell("h-git", t!("Git status"), None, w[5], false, true, 5)));
         }
         if show_sync {
-            cells.push((ColKey::Sync, cell("h-sync", t!("Sync status"), None, w[6], false, true, 6)));
+            cells.push((ColKey::Sync, cell("h-sync", t!("Sync"), None, w[6], false, true, 6)));
         }
         let commit = [("h-gmsg", t!("Last commit message")), ("h-gauth", t!("Commit author")), ("h-gdate", t!("Commit date")), ("h-ghash", t!("Commit hash"))];
         for (i, (id, label)) in commit.into_iter().enumerate() {
@@ -5402,17 +5430,8 @@ impl FolderView {
                 let st = self.git.as_ref().and_then(|g| rf_linux::git::state_for_child(g, self.parent_of(ei)?, &e.name));
                 (st.map(git_label).unwrap_or("").to_string(), 0.)
             }
-            6 => {
-                const PINNED: u32 = 0x80000;
-                let label = if e.is_cloud_placeholder() {
-                    t!("Online-only")
-                } else if e.attrs & PINNED != 0 {
-                    t!("Always keep on this device")
-                } else {
-                    t!("Available on this device")
-                };
-                (label.to_string(), 18.)
-            }
+            // icon only now (the glyph plus the cell's padding is the whole cell)
+            6 => (String::new(), 30.),
             7..=10 => {
                 let c = self.git_commits.as_ref().filter(|_| self.parent_of(ei) == self.location().path()).and_then(|m| m.get(&*e.name));
                 let text = match (ix, c) {
@@ -5515,7 +5534,7 @@ impl FolderView {
             3 => t!("Size"),
             4 => t!("File tag"),
             5 => t!("Git status"),
-            6 => t!("Sync status"),
+            6 => t!("Sync"),
             7 => t!("Last commit message"),
             8 => t!("Commit author"),
             9 => t!("Commit date"),
@@ -5765,26 +5784,25 @@ impl FolderView {
                     row
                 })
             });
-            // OneDrive & co. (Files' sync status): online-only = cloud, always kept here = check
+            // OneDrive & co. (Files' sync status): online-only = cloud, kept here = tick;
+            // the cell is the icon alone, the meaning a tooltip
             let sync_cell = col_sync.then(|| {
                 const PINNED: u32 = 0x80000;
                 let (icon, color, label) = if e.is_cloud_placeholder() {
-                    (Some(L::Cloud), p.accent, t!("Online-only"))
+                    (L::Cloud, p.accent, t!("Online-only"))
                 } else if e.attrs & PINNED != 0 {
-                    (Some(L::CircleCheck), gpui_kit::rgb(0x2EA043).into(), t!("Always keep on this device"))
+                    (L::CircleCheck, gpui_kit::rgb(0x2EA043).into(), t!("Always keep on this device"))
                 } else {
-                    (Some(L::CircleCheck), p.text_tertiary, t!("Available on this device"))
+                    (L::CircleCheck, p.text_tertiary, t!("Available on this device"))
                 };
                 h_flex()
+                    .id(("sync", vi))
                     .w(px(cw[6]))
                     .flex_shrink_0()
                     .px_2()
-                    .gap_1()
                     .items_center()
-                    .overflow_hidden()
-                    .text_color(p.text_secondary)
-                    .children(icon.map(|ic| Icon::new(ic).size(px(14.)).text_color(color)))
-                    .child(div().whitespace_nowrap().overflow_hidden().text_overflow(crate::theme::ellipsis()).child(label))
+                    .child(Icon::new(icon).size(px(14.)).text_color(color))
+                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(w, cx))
             });
             let cloud_badge = if col_sync { None } else {
                 const PINNED: u32 = 0x80000;
@@ -6110,6 +6128,53 @@ impl FolderView {
             .into_any_element()
     }
 
+    /// The "not answering" state a load outstalling [`STALL_LOAD`] gets: what may be
+    /// wrong, and a retry — instead of a spinner that never ends.
+    fn stalled_state(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let under_cloud = self
+            .location()
+            .path()
+            .is_some_and(|pth| cx.global::<crate::settings::Settings>().cloud_folders.iter().any(|f| pth.starts_with(&f.mount_point)));
+        let sub = if under_cloud {
+            t!("The listing hasn't come back: the cloud folder's mount may be asleep or stuck. Remount it under Settings › Cloud Folders, then try again.")
+        } else {
+            t!("The listing hasn't come back: the folder may be on a share that's away.")
+        }
+        .to_string();
+        v_flex()
+            .flex_1()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .child(Icon::new(L::TriangleAlert).size(px(40.)).text_color(p.text_tertiary))
+            .child(div().text_color(p.text_secondary).child(if under_cloud {
+                t!("Cloud server not responding")
+            } else {
+                t!("This folder isn't answering")
+            }))
+            .child(div().max_w(px(460.)).text_xs().text_color(p.text_tertiary).child(sub))
+            .child(
+                div()
+                    .id("stall-retry")
+                    .px_4()
+                    .py_1p5()
+                    .mt_2()
+                    .rounded(theme::RADIUS_SM)
+                    .bg(p.hover)
+                    .hover(|s| s.bg(p.pressed))
+                    .cursor_pointer()
+                    .text_sm()
+                    .child(t!("Try again"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.stalled = false;
+                        this.load_inner(false, cx);
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
     fn render_details(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let count = self.visible.len();
         let list_rows_before = std::mem::take(&mut self.list_rows);
@@ -6124,7 +6189,11 @@ impl FolderView {
         let body: AnyElement = if let Some(err) = &self.error {
             empty_state(p, L::TriangleAlert, crate::i18n::td(err), t!("Couldn't open folder")).into_any_element()
         } else if !columns && empty && self.loading && self.load_started.elapsed() >= SLOW_LOAD {
-            empty_state(p, L::LoaderCircle, t!("Loading…").to_string(), "").into_any_element()
+            if self.stalled {
+                self.stalled_state(p, cx)
+            } else {
+                empty_state(p, L::LoaderCircle, t!("Loading…").to_string(), "").into_any_element()
+            }
         } else if !columns && empty && !self.loading {
             if let Location::Search { root, query } = self.location().clone() {
                 self.empty_search(p, root, query, cx)
@@ -7124,6 +7193,9 @@ const ROW_SIZES: [f32; 5] = [26., 30., 36., 44., 52.];
 const DEFAULT_ROW_SIZE: u8 = 1;
 
 const SLOW_LOAD: std::time::Duration = std::time::Duration::from_millis(400);
+/// After this long without a listing, the pane stops spinning and says the folder isn't
+/// answering, with a retry — a cloud mount asleep or stuck waits for the user, not forever.
+const STALL_LOAD: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn empty_state(p: &Palette, icon: L, title: String, sub: &'static str) -> Div {
     v_flex()

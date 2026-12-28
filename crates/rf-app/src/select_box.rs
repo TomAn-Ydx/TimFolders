@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -25,15 +26,32 @@ const LIST_MAX: f32 = 320.;
 const EDGE: f32 = 8.;
 const PAGE: usize = 8;
 
+/// What a dropdown row can wear in front of its label: a rendered picture (a service's
+/// official logo, say) or a named glyph. Clonable, so the list can be drawn more than once.
+#[derive(Clone)]
+pub enum Pic {
+    /// A rendered picture, drawn 16 px.
+    Logo(std::sync::Arc<RenderImage>),
+    /// A named glyph, drawn in the row's text colour.
+    Glyph(L),
+}
+
 pub struct Choice {
     pub label: SharedString,
     pub selected: bool,
     pub run: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// A picture or glyph drawn before the label (a cloud provider's logo, say).
+    pub icon: Option<Pic>,
 }
 
 impl Choice {
     pub fn new(label: impl Into<SharedString>, selected: bool, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { label: label.into(), selected, run: Rc::new(run) }
+        Self { label: label.into(), selected, run: Rc::new(run), icon: None }
+    }
+    /// Sets the picture drawn before the label.
+    pub fn with_icon(mut self, icon: Pic) -> Self {
+        self.icon = Some(icon);
+        self
     }
 }
 
@@ -163,10 +181,12 @@ fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: 
     }
     close_open(cx);
     let search = choices.len() > SEARCH_FROM;
-    // wide enough for the longest label (estimated: the list is sized before it is drawn)
+    // wide enough for the longest label (estimated: the list is sized before it is drawn),
+    // plus the icon slot when a row carries one
     let longest = choices.iter().map(|c| c.label.chars().count()).max().unwrap_or(0) as f32;
+    let icon_w = if choices.iter().any(|c| c.icon.is_some()) { 22. } else { 0. };
     let fw = f32::from(field.size.width);
-    let w = (longest * 7.4 + 64.).clamp(fw.max(180.), fw.max(440.));
+    let w = (longest * 7.4 + 64. + icon_w).clamp(fw.max(180.), fw.max(440.));
     let list_h = (choices.len() as f32 * ROW_H).min(LIST_MAX);
     let h = list_h + 2. * PAD + if search { SEARCH_H } else { 0. };
 
@@ -213,7 +233,9 @@ fn close_open(cx: &mut App) {
 }
 
 /// The in-window dropdown, if one is open in `window`: a click-away layer with the list on it.
-/// The workspace paints it as one of its top layers.
+/// The workspace paints it as one of its top layers. The layer occludes the mouse: while the
+/// dropdown is open, what's behind it hears no clicks, takes no scroll, and wears no hover —
+/// the pick is modal, the page behind stands still.
 pub fn current(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let (view, bounds) = {
         let i = cx.try_global::<Host>()?.inline.as_ref()?;
@@ -233,6 +255,10 @@ pub fn current(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             .id("select-layer")
             .absolute()
             .inset_0()
+            // the layer's hitbox stops gpui's hit-test dead: nothing behind it is hovered,
+            // clicked, or scrolled while the dropdown is open (the panel on it is a child,
+            // hit-tested first, and stays fully alive)
+            .occlude()
             .on_mouse_down(MouseButton::Left, move |_, _, cx| dismiss(cx))
             .on_mouse_down(MouseButton::Right, move |_, _, cx| dismiss2(cx))
             .on_scroll(|_, _, cx| cx.stop_propagation())
@@ -359,7 +385,7 @@ impl SelectView {
 impl Render for SelectView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_window(window);
-        let mut list = v_flex().id("select-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll);
+        let mut list = v_flex().id("select-list").size_full().overflow_y_scroll().track_scroll(&self.scroll);
         if self.shown.is_empty() {
             list = list.child(div().h(px(ROW_H)).flex().items_center().justify_center().text_sm().text_color(p.text_secondary).child(t!("No matching items")));
         }
@@ -384,6 +410,19 @@ impl Render for SelectView {
                         }
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| this.pick(pos, cx)))
+                    // the icon slot keeps the labels aligned whether a row has a picture or not
+                    .child(
+                        div()
+                            .w(px(18.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .children(c.icon.clone().map(|ic| match ic {
+                                Pic::Logo(im) => img(im).size(px(16.)).object_fit(ObjectFit::Contain).into_any_element(),
+                                Pic::Glyph(g) => Icon::new(g).size(px(16.)).text_color(p.text_secondary).into_any_element(),
+                            })),
+                    )
                     .child(div().flex_1().min_w_0().overflow_hidden().text_overflow(crate::theme::ellipsis()).whitespace_nowrap().child(c.label.clone()))
                     .child(div().w(px(16.)).flex_shrink_0().when(c.selected, |d| d.child(Icon::new(L::Check).size(px(16.)).text_color(p.accent)))),
             );
@@ -401,7 +440,16 @@ impl Render for SelectView {
                     .mb(px(PAD))
                     .child(Input::new(input).prefix(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary)))
             }))
-            .child(list)
+            // the overlay scrollbar is a sibling of the scrolled box, not a child of it:
+            // inside it would shift with the content and count towards its height
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .child(list)
+                    .child(Scrollbar::vertical(&self.scroll).id("select-scrollbar").mode(cx.global::<crate::settings::Settings>().scrollbar_mode())),
+            )
     }
 }
 

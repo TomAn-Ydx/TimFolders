@@ -172,6 +172,47 @@ fn pick_cli_open(
     .detach();
 }
 
+/// The app's own folder picker, for rfiles' own dialogs (the cloud folder's mount point):
+/// the same Open dialog the command line's `--pick-folder` opens, but the choice comes
+/// back through the returned receiver — `Some` the folder picked, `None` when the window
+/// is closed or cancelled — instead of stdout and an exit. `start` is where the picker
+/// opens, if that folder exists yet (the dialog probes it itself).
+pub(crate) fn pick_folder_in_app(title: String, start: Option<PathBuf>, cx: &mut App) -> oneshot::Receiver<Option<PathBuf>> {
+    let req = Request {
+        kind: Kind::Open,
+        app_id: "rfiles-dialog".into(),
+        parent_window: String::new(),
+        title,
+        accept_label: None,
+        multiple: false,
+        directory: true,
+        filters: Vec::new(),
+        current_filter: None,
+        current_name: None,
+        current_folder: start,
+        current_file: None,
+        files: Vec::new(),
+        choices: Vec::new(),
+    };
+    let (reply, got) = oneshot::channel();
+    // nothing takes the request back outside the portal, so the close receiver never fires
+    let (close_tx, close_rx) = oneshot::channel::<()>();
+    drop(close_tx);
+    let images = cx.new(ImageCache::new);
+    let places = cx.new(Places::new);
+    let _ = open(req, reply, close_rx, places, images, cx);
+    let (tx, rx) = oneshot::channel();
+    cx.spawn(async move |_cx| {
+        let picked = match got.await.ok() {
+            Some(Outcome::Picked { paths, .. }) if !paths.is_empty() => Some(paths[0].clone()),
+            _ => None,
+        };
+        let _ = tx.send(picked);
+    })
+    .detach();
+    rx
+}
+
 fn open(req: Request, reply: oneshot::Sender<Outcome>, close: oneshot::Receiver<()>, places: Entity<Places>, images: Entity<ImageCache>, cx: &mut App) -> anyhow::Result<()> {
     // The starting folder (and whether it still exists) is probed off the UI thread: it can
     // live on a slow/offline share.

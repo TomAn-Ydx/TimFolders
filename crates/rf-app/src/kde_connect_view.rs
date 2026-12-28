@@ -93,21 +93,22 @@ fn kde_status_row(id: &'static str, text: &'static str, detail: Option<String>, 
 impl Workspace {
     /// Adds the KDE Connect section to the sidebar, after Network and independent of whether
     /// Network itself is shown. Turning `Settings::kde_connect` off removes the section and
-    /// stops the device polling in [`Places`].
+    /// stops the device polling in [`Places`]. Its rows go into `els`, drawn in the user's
+    /// section order (the heading is picked up and dropped like the others').
     pub(super) fn append_kde_connect(
         &mut self,
-        mut col: Stateful<Div>,
+        els: &mut Vec<AnyElement>,
         cur: &Location,
         rail: bool,
         p: &Palette,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) {
         let (on, folded_key) = {
             let s = cx.global::<crate::settings::Settings>();
             (s.kde_connect, s.sidebar_folded.iter().any(|k| k == "kdeconnect"))
         };
         if !on {
-            return col;
+            return;
         }
         let (status, devices) = {
             let pl = self.places.read(cx);
@@ -116,7 +117,7 @@ impl Workspace {
         let ready_devices = status == KdeStatus::Ready && !devices.is_empty();
         // on the rail the section is icon-only: no headings/notes, and nothing at all without devices
         if rail && !ready_devices {
-            return col;
+            return;
         }
         let folded = !rail && folded_key;
         let header = |t: &'static str| {
@@ -132,22 +133,24 @@ impl Workspace {
                 .text_color(p.text_tertiary)
                 .child(t)
         };
-        col = col.child(self.sidebar_fold(header(t!("KDE Connect")), t!("KDE Connect"), "kdeconnect", folded, rail, p, cx));
+        let order = cx.global::<crate::settings::Settings>().sidebar_sections_ordered();
+        let fold = self.sidebar_fold(header(t!("KDE Connect")), t!("KDE Connect"), "kdeconnect", folded, rail, p, cx);
+        els.push(self.section_head("kdeconnect", t!("KDE Connect"), fold, rail, &order, cx));
         if folded {
-            return col;
+            return;
         }
         match status {
             KdeStatus::Off | KdeStatus::Loading => {
-                col = col.child(kde_status_row("sb-kde-loading", t!("Looking for devices…"), None, p));
+                els.push(kde_status_row("sb-kde-loading", t!("Looking for devices…"), None, p));
             }
             KdeStatus::Unavailable => {
-                col = col.child(kde_status_row("sb-kde-unavailable", t!("KDE Connect isn't running"), None, p));
+                els.push(kde_status_row("sb-kde-unavailable", t!("KDE Connect isn't running"), None, p));
             }
             KdeStatus::Error(detail) => {
-                col = col.child(kde_status_row("sb-kde-error", t!("Couldn't load KDE Connect devices"), Some(detail), p));
+                els.push(kde_status_row("sb-kde-error", t!("Couldn't load KDE Connect devices"), Some(detail), p));
             }
             KdeStatus::Ready if devices.is_empty() => {
-                col = col.child(kde_status_row("sb-kde-empty", t!("No paired devices"), None, p));
+                els.push(kde_status_row("sb-kde-empty", t!("No paired devices"), None, p));
             }
             KdeStatus::Ready => {
                 for (i, d) in devices.iter().enumerate() {
@@ -162,7 +165,7 @@ impl Workspace {
                     };
                     let icon_color = if browsable { p.text_secondary } else { p.text_tertiary };
                     let loc = Location::Path(PathBuf::from(format!("kdeconnect://{}", d.id)));
-                    col = col.child(self.sidebar_item(
+                    els.push(self.sidebar_item(
                         ("sb-kde", i).into(),
                         kde_device_icon(d.kind),
                         Some(SideThemed::Named(kde_device_theme(d.kind))),
@@ -173,11 +176,11 @@ impl Workspace {
                         note,
                         p,
                         cx,
-                    ));
+                    )
+                    .into_any_element());
                 }
             }
         }
-        col
     }
 
     /// Opens a sidebar KDE Connect location (`kdeconnect://<id>[/path]`) in the active tab or

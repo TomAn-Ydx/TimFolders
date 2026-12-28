@@ -18,9 +18,12 @@ mod renamed;
 mod archive_view;
 mod xwayland;
 mod folder_history;
+mod freeze_watch;
 mod new_folders;
 mod bulk_rename;
 mod cloud;
+mod cloud_add;
+mod cloud_edit;
 mod command_palette;
 mod commandbar;
 mod conflict_dialog;
@@ -439,6 +442,10 @@ pub fn main() {
     }
 
     start_mark("before the app");
+    // The freeze watchdog runs beside the app loop: if the UI thread stops ticking, it
+    // reports every thread's state (see freeze_watch).
+    freeze_watch::set_main_tid();
+    freeze_watch::start();
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         start_mark("app running");
         gpui_kit::init(cx);

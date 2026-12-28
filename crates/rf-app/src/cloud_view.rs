@@ -1,8 +1,8 @@
-//! Cloud folders in the sidebar (`Settings::cloud_folders`): one row per enabled folder,
+//! Cloud folders in the sidebar (`Settings::cloud_folders`): one row per mounted folder,
 //! under a section of its own after KDE Connect. Mounted folders open like any other
-//! folder; unmounted ones are dimmed, say so, and mount when clicked — the row spins
-//! while rclone works and the folder opens when it's up. Right-click opens and mounts and
-//! unmounts, and reaches Edit, Move and Remove too.
+//! folder; unmounted ones are not listed (the switch on the Cloud Folders settings page
+//! mounts and unmounts them). Right-click opens and unmounts, and reaches Edit, Move and
+//! Remove too.
 //!
 //! This is a child module of `workspace` (see the `#[path]` line there), like
 //! `kde_connect_view.rs`, so the window file stays small. The state and the actions live
@@ -15,15 +15,16 @@ use crate::settings::Settings;
 impl Workspace {
     /// Adds the cloud folders section to the sidebar, after KDE Connect. The section shows
     /// when it is shown in Settings › Appearance › Sidebar sections and at least one
-    /// folder is enabled.
+    /// folder is enabled. Its rows go into `els`, drawn in the user's section order (the
+    /// heading is picked up and dropped like the others').
     pub(super) fn append_cloud(
         &mut self,
-        mut col: Stateful<Div>,
+        els: &mut Vec<AnyElement>,
         cur: &Location,
         rail: bool,
         p: &Palette,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) {
         let st = cloud::status(cx);
         let (folders, hidden, folded_key) = {
             let s = cx.global::<Settings>();
@@ -34,7 +35,7 @@ impl Workspace {
             )
         };
         if hidden || folders.is_empty() {
-            return col;
+            return;
         }
         let header = |t: &'static str| {
             if rail {
@@ -49,14 +50,16 @@ impl Workspace {
                 .text_color(p.text_tertiary)
                 .child(t)
         };
-        col = col.child(self.sidebar_fold(header(t!("Cloud folders")), t!("Cloud folders"), "cloudfolders", !rail && folded_key, rail, p, cx));
+        let order = cx.global::<Settings>().sidebar_sections_ordered();
+        let fold = self.sidebar_fold(header(t!("Cloud Folders")), t!("Cloud Folders"), "cloudfolders", !rail && folded_key, rail, p, cx);
+        els.push(self.section_head("cloudfolders", t!("Cloud Folders"), fold, rail, &order, cx));
         if !rail && folded_key {
-            return col;
+            return;
         }
         // without rclone the rows lead nowhere: say so, and take the click to the page
         // with the install buttons
         if st.checked && st.bin.is_none() {
-            col = col.child(
+            els.push(
                 div()
                     .id("sb-cloud-missing")
                     .px_2()
@@ -70,35 +73,32 @@ impl Workspace {
                     .on_click(cx.listener(|this, _, window, cx| {
                         crate::settings_view::open_page(crate::settings_view::Page::Cloud, cx);
                         this.open_settings_tab(window, cx);
-                    })),
+                    }))
+                    .into_any_element(),
             );
         }
         for (i, f) in folders.iter().enumerate() {
-            let mounted = st.mounts.iter().any(|m| m.path == f.mount_point);
-            let busy = st.busy.contains(&f.name);
+            // only the mounted ones are listed: an unmounted folder has nothing to open,
+            // and the switch on the settings page is where it gets mounted
+            if !st.mounts.iter().any(|m| m.path == f.mount_point) {
+                continue;
+            }
             let active = matches!(cur, Location::Path(cp) if cp.starts_with(&f.mount_point));
-            let note = if busy {
-                Some(Icon::new(L::LoaderCircle).size(px(12.)).text_color(p.text_tertiary).into_any_element())
-            } else if !mounted {
-                Some(div().text_xs().text_color(p.text_tertiary).child(t!("Not mounted")).into_any_element())
-            } else {
-                None
-            };
             let loc = Location::Path(f.mount_point.clone());
-            col = col.child(self.sidebar_item(
+            els.push(self.sidebar_item(
                 ("sb-cloudfold", i).into(),
-                if mounted { L::FolderOpen } else { L::Cloud },
+                L::FolderOpen,
                 None,
-                if mounted { p.text_secondary } else { p.text_tertiary },
+                p.text_secondary,
                 f.name.clone(),
                 loc,
                 active,
-                note,
+                None,
                 p,
                 cx,
-            ));
+            )
+            .into_any_element());
         }
-        col
     }
 
     /// Opens a cloud folder's row: an ordinary navigation when it's mounted, a mount first
@@ -165,12 +165,15 @@ impl Workspace {
         }
         items.push(Item::action(t!("Move mount point…"), MenuIcon::Lucide(L::Move), {
             let n = name.clone();
+            // the chooser opens where the mount is now
+            let initial = f.mount_point.clone();
             move |_, cx| {
                 // the desktop's folder dialog, on the shell thread; the mount follows it
                 let (tx, rx) = futures::channel::oneshot::channel::<Option<PathBuf>>();
                 let title = t!("New place for the mount").to_string();
+                let initial = initial.clone();
                 rf_linux::sta::run(move |owner| {
-                    let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder));
+                    let _ = tx.send(rf_linux::dialogs::pick(owner, &title, rf_linux::dialogs::Pick::Folder { initial: Some(initial.as_path()) }));
                 });
                 let n = n.clone();
                 cx.spawn(async move |cx| {
@@ -182,7 +185,7 @@ impl Workspace {
         }));
         items.push(Item::action(t!("Edit settings…"), MenuIcon::Lucide(L::Pencil), {
             let n = name.clone();
-            move |window, cx| cloud::edit_dialog(&n, window, cx)
+            move |window, cx| crate::cloud_edit::open(&n, window, cx)
         }));
         items.push(Item::action(t!("Remove"), MenuIcon::Lucide(L::Trash), {
             let n = name.clone();

@@ -826,6 +826,35 @@ impl Preview {
         if !e.is_dir() {
             props = props.child(prop_row(&p, t!("Size"), format!("{} ({} {})", format::size(e.size), group(e.size), t!("bytes"))));
         }
+        // the item's sync state, like the details view's Sync column: cloud glyph = online-only
+        // (not synced yet), tick = on this device, green tick = always kept here. Only where it
+        // means something: entries a sync client marks, or anything inside the user's cloud folders
+        {
+            const PINNED: u32 = 0x80000;
+            let in_cloud_folder = cx
+                .global::<crate::settings::Settings>()
+                .cloud_folders
+                .iter()
+                .any(|f| path.starts_with(&f.mount_point));
+            if e.is_cloud_placeholder() || e.attrs & PINNED != 0 || in_cloud_folder {
+                let (icon, color, label) = if e.is_cloud_placeholder() {
+                    (L::Cloud, p.accent, t!("Online-only"))
+                } else if e.attrs & PINNED != 0 {
+                    (L::CircleCheck, gpui_kit::rgb(0x2EA043).into(), t!("Always keep on this device"))
+                } else {
+                    (L::CircleCheck, p.text_tertiary, t!("Available on this device"))
+                };
+                props = props.child(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .items_start()
+                        .text_xs()
+                        .child(div().w(px(92.)).flex_shrink_0().text_color(p.text_secondary).child(t!("Sync Status")))
+                        .child(h_flex().gap_1().items_center().child(Icon::new(icon).size(px(12.)).text_color(color)).child(div().flex_1().min_w_0().overflow_hidden().child(label))),
+                );
+            }
+        }
         if let Some((mp, list)) = &self.media {
             if *mp == path {
                 for (label, value) in list {

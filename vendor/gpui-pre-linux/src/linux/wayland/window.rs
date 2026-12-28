@@ -142,6 +142,11 @@ pub struct WaylandWindowState {
     pending_frame_callback: Option<wl_callback::WlCallback>,
     in_progress_configure: Option<InProgressConfigure>,
     resize_throttle: bool,
+    /// The requested size was passed to the compositor as a max size before its first
+    /// geometry assignment (xdg-shell has no initial-size request); lifted once configured.
+    size_hint: bool,
+    /// The GPU's maximum texture size: the max size kept after a hint is lifted.
+    gpu_max: i32,
     in_progress_window_controls: Option<WindowControls>,
     window_controls: WindowControls,
     client_inset: Option<Pixels>,
@@ -594,6 +599,10 @@ impl WaylandWindowState {
             WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
         };
 
+        // Set max window size based on the GPU's maximum texture dimension.
+        // This prevents the window from being resized larger than what the GPU can render.
+        let max_texture_size = renderer.max_texture_size() as i32;
+        let mut size_hint = false;
         if let WaylandSurfaceState::Xdg(ref xdg_state) = surface_state {
             if let Some(title) = options.titlebar.and_then(|titlebar| titlebar.title) {
                 xdg_state.toplevel.set_title(title.to_string());
@@ -603,12 +612,22 @@ impl WaylandWindowState {
                 xdg_state.toplevel.set_app_id(app_id.clone());
             }
 
-            // Set max window size based on the GPU's maximum texture dimension.
-            // This prevents the window from being resized larger than what the GPU can render.
-            let max_texture_size = renderer.max_texture_size() as i32;
-            xdg_state
-                .toplevel
-                .set_max_size(max_texture_size, max_texture_size);
+            // xdg-shell has no "open at this size" request: the compositor assigns the
+            // geometry and the client can only bound it. A max size does just that, so
+            // the size the app asked for goes in as a max and is lifted on the first
+            // configure (see `handle_xdg_surface_event`) — how a window comes up at the
+            // size it was asked for, and the file manager at the one it was left with.
+            let (w, h) = (f32::from(options.bounds.size.width), f32::from(options.bounds.size.height));
+            let min_w = options.window_min_size.map_or(0., |s| f32::from(s.width));
+            let min_h = options.window_min_size.map_or(0., |s| f32::from(s.height));
+            if w > 0. && h > 0. && w >= min_w && h >= min_h {
+                xdg_state.toplevel.set_max_size((w.min(max_texture_size as f32)) as i32, (h.min(max_texture_size as f32)) as i32);
+                size_hint = true;
+            } else {
+                xdg_state
+                    .toplevel
+                    .set_max_size(max_texture_size, max_texture_size);
+            }
         }
 
         Ok(Self {
@@ -638,6 +657,8 @@ impl WaylandWindowState {
             window_bounds: options.bounds,
             in_progress_configure: None,
             resize_throttle: false,
+            size_hint,
+            gpu_max: max_texture_size,
             client,
             appearance,
             handle,
@@ -1161,6 +1182,16 @@ impl WaylandWindowStatePtr {
                 let mut state = self.state.borrow_mut();
 
                 if let Some(mut configure) = state.in_progress_configure.take() {
+                    // The first configure is the geometry the compositor assigned: the
+                    // initial-size hint has served its purpose. Replacing the max with the
+                    // GPU's texture cap lifts it (a set_max_size replaces the last), so the
+                    // window is free to resize both ways within what the GPU can render.
+                    if state.size_hint {
+                        state.size_hint = false;
+                        if let WaylandSurfaceState::Xdg(xdg_state) = &state.surface_state {
+                            xdg_state.toplevel.set_max_size(state.gpu_max, state.gpu_max);
+                        }
+                    }
                     let got_unmaximized = state.maximized && !configure.maximized;
                     state.fullscreen = configure.fullscreen;
                     state.maximized = configure.maximized;

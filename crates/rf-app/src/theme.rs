@@ -31,6 +31,8 @@ pub struct Palette {
     pub selection_border: Hsla,
     pub tab_active: Hsla,
     pub danger: Hsla,
+    /// The green of a thing that worked (signed in, checked out): Fluent's SystemSuccess.
+    pub success: Hsla,
 }
 
 fn hex(c: u32) -> Hsla {
@@ -77,6 +79,7 @@ impl Palette {
             selection_border: hexa(accent, 0.55),
             tab_active: hexa(0xFFFFFF, 0.70),
             danger: hex(0xC42B1C),
+            success: hex(0x0F7B0F),
         }
     }
 
@@ -109,6 +112,7 @@ impl Palette {
             selection_border: hexa(accent, 0.55),
             tab_active: hexa(0xFFFFFF, 0.06),
             danger: hex(0xFF99A4),
+            success: hex(0x6CCB5F),
         }
     }
 

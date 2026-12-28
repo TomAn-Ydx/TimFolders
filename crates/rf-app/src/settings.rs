@@ -611,6 +611,11 @@ pub struct CloudFolder {
     pub enabled: bool,
     /// Mount it in the background when rfiles starts.
     pub auto_mount: bool,
+    /// Mount it at system start through a systemd user service (`crate::cloud`'s
+    /// `apply_auto_system`), so the mount is up at login whether rfiles runs or not.
+    /// The edit dialog's "Auto mount" group keeps this and `auto_mount` exclusive.
+    #[serde(default)]
+    pub auto_system: bool,
     /// rclone's `--vfs-cache-mode`: off, minimal, writes or full.
     pub vfs_cache: String,
     /// Extra arguments for the mount command, split on spaces ("" = none).
@@ -625,6 +630,7 @@ impl Default for CloudFolder {
             mount_point: std::path::PathBuf::new(),
             enabled: true,
             auto_mount: false,
+            auto_system: false,
             vfs_cache: "full".to_string(),
             extra_args: String::new(),
         }
@@ -680,6 +686,10 @@ pub struct Settings {
     pub sidebar_groups: Vec<SidebarGroup>,
     /// The sidebar's folder groups and their New group button (Settings › Appearance › Sidebar sections; off by default).
     pub sidebar_groups_on: bool,
+    /// The order of the sidebar sections, dragged into place on their headings; empty: the
+    /// built-in order of `SIDEBAR_SECTIONS`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_section_order: Vec<String>,
     /// KDE Connect devices in a section of their own in the sidebar, after Network (off by default: no section and no daemon polling).
     pub kde_connect: bool,
     /// The cloud folders of Settings › Cloud folders: rclone folders mounted as ordinary folders (see [`CloudFolder`]).
@@ -998,6 +1008,7 @@ impl Default for Settings {
             sidebar_tree: false,
             sidebar_groups: Vec::new(),
             sidebar_groups_on: false,
+            sidebar_section_order: Vec::new(),
             kde_connect: false,
             cloud_folders: Vec::new(),
             sidebar_recent: 0,
@@ -1278,7 +1289,21 @@ pub fn path() -> Option<PathBuf> {
     app_dir().map(|d| d.join("settings.toml"))
 }
 
+/// The sidebar's sections a drag can reorder, in their built-in order. The folder groups live
+/// under the pins and move with them; Overview, Home, Trash and Settings stand still.
+pub const SIDEBAR_SECTIONS: &[&str] = &["pinned", "recent", "drives", "cloud", "network", "kdeconnect", "cloudfolders", "tags"];
+
 impl Settings {
+    /// The sidebar sections in the user's order (`sidebar_section_order`, dragged into place
+    /// on their headings): the saved sequence first; a section it doesn't list (one added
+    /// after the user's last drag) keeps the built-in order's place among the unlisted ones,
+    /// at the end.
+    pub fn sidebar_sections_ordered(&self) -> Vec<&'static str> {
+        let mut order: Vec<&'static str> = SIDEBAR_SECTIONS.to_vec();
+        order.sort_by_key(|k| self.sidebar_section_order.iter().position(|x| x == *k).unwrap_or(usize::MAX));
+        order
+    }
+
     /// Whether a sidebar section is folded shut (`sidebar_folded`).
     pub(crate) fn sidebar_section_folded(&self, key: &str) -> bool {
         self.sidebar_folded.iter().any(|k| k == key)
@@ -1314,6 +1339,21 @@ mod sidebar_fold_tests {
         s.toggle_sidebar_section("drives");
         assert!(!s.sidebar_section_folded("drives"), "a second click opens it again");
         assert_eq!(s.sidebar_folded, ["tags"], "opened, it leaves nothing behind");
+    }
+
+    /// The sidebar sections' order: the built-in one until a drag saves a sequence, then the
+    /// saved sequence, with a section it doesn't list kept at the end in the built-in order.
+    #[test]
+    fn sidebar_sections_are_ordered_by_the_saved_sequence() {
+        let s = Settings::default();
+        assert!(s.sidebar_section_order.is_empty());
+        assert_eq!(s.sidebar_sections_ordered(), super::SIDEBAR_SECTIONS, "no sequence saved: the built-in order");
+        let moved = Settings { sidebar_section_order: ["tags", "network", "pinned"].map(String::from).to_vec(), ..Default::default() };
+        let order = moved.sidebar_sections_ordered();
+        assert_eq!(&order[..3], ["tags", "network", "pinned"]);
+        assert_eq!(&order[3..], ["recent", "drives", "cloud", "kdeconnect", "cloudfolders"], "the unlisted ones keep the built-in order");
+        let back: Settings = toml::from_str(&toml::to_string_pretty(&moved).unwrap()).unwrap();
+        assert_eq!(back.sidebar_section_order, moved.sidebar_section_order, "kept across a restart");
     }
 }
 

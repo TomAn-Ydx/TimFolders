@@ -81,6 +81,24 @@ pub struct Recent {
     pub is_dir: bool,
 }
 
+/// Notes a sidebar load that overran (more than 400 ms): to stderr and to `startup-times.log`
+/// under the data folder, so a slow launch — a hung cloud mount in the recent list, a busy
+/// UDisks — can be pinned down after the fact. Silent while things are fast.
+fn note_slow_load(what: &str, ms: u128) {
+    if ms <= 400 {
+        return;
+    }
+    let msg = format!("[startup] {what} took {ms} ms");
+    eprintln!("{msg}");
+    if let Some(dir) = crate::settings::local_data_dir() {
+        let _ = std::fs::create_dir_all(&dir);
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("startup-times.log")) {
+            let _ = writeln!(f, "{msg}");
+        }
+    }
+}
+
 /// Recently used files for Home's Recent section: the desktop's list (freedesktop's
 /// `$XDG_DATA_HOME/recently-used.xbel`, written by GTK, KDE and most apps), newest first.
 /// Inside Flatpak `adopt_host_dirs` has pointed `XDG_DATA_HOME` at the host's.
@@ -478,21 +496,18 @@ impl Places {
             let mut drives = rf_linux::list_drives();
             // Linux: connected but not mounted (opening one mounts it)
             drives.extend(rf_linux::drives::unmounted_drives());
-            let recent = load_recent(14);
-            let (recent_files, recent_dirs) = load_recent_typed(14);
             let cloud = load_cloud_and_wsl();
             let network = rf_linux::network::network_shortcuts();
             let devices = rf_linux::devices::list();
-            (pinned, drives, recent, recent_files, recent_dirs, cloud, network, devices)
+            (pinned, drives, cloud, network, devices)
         });
         self._task = Some(cx.spawn(async move |this, cx| {
-            let (pinned, drives, recent, recent_files, recent_dirs, cloud, network, devices) = work.await;
+            let t = std::time::Instant::now();
+            let (pinned, drives, cloud, network, devices) = work.await;
+            note_slow_load("sidebar batch", t.elapsed().as_millis());
             let _ = this.update(cx, |p, cx| {
                 p.pinned = pinned;
                 p.drives = drives;
-                p.recent = recent;
-                p.recent_files = recent_files;
-                p.recent_dirs = recent_dirs;
                 p.cloud = cloud;
                 p.network = network;
                 p.devices = devices;
@@ -502,6 +517,23 @@ impl Places {
                 cx.notify();
             });
         }));
+        // The recent list belongs to the folder view's Recent section, not the sidebar, and
+        // stat-ing every entry can be slow: a cold or hung cloud mount (an rclone FUSE folder)
+        // or an offline share holds up each stat behind it. Loading it in a task of its own
+        // keeps it from delaying the sidebar — the recent entries simply arrive when ready.
+        let recent_work = cx.background_spawn(async { (load_recent(14), load_recent_typed(14)) });
+        cx.spawn(async move |this, cx| {
+            let t = std::time::Instant::now();
+            let (recent, (recent_files, recent_dirs)) = recent_work.await;
+            note_slow_load("recent-files list", t.elapsed().as_millis());
+            let _ = this.update(cx, |p, cx| {
+                p.recent = recent;
+                p.recent_files = recent_files;
+                p.recent_dirs = recent_dirs;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Looks for file servers on the local network (see `servers`).
