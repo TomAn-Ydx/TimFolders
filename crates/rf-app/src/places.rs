@@ -211,23 +211,112 @@ fn xml_unescape(s: &str) -> String {
     s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }
 
+/// The icon-theme names a cloud folder row is drawn with: the provider's own logo first
+/// (`google-drive`, `dropbox`, `onedrive`, `icloud`), then the generic `folder-cloud`. The
+/// first name the theme actually has wins; the bundled official logo is used when the theme
+/// lacks it, and the `L::Cloud` glyph stands in last — so a cloud folder never wears a plain
+/// folder icon.
+pub(crate) fn cloud_theme(brand: &[&'static str]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    out.extend(brand.iter().map(|n| (*n).to_string()));
+    out.push("folder-cloud".to_string());
+    out
+}
+
+/// The cloud provider a folder name belongs to, so its row can wear the official logo.
+/// Case, spaces and punctuation are ignored: "Google Drive", "GoogleDrive" and "google-drive"
+/// all match Google Drive.
+pub(crate) fn cloud_brand(name: &str) -> Option<&'static str> {
+    let n: String = name.to_ascii_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    if n.contains("googledrive") || n.contains("gdrive") {
+        return Some("google-drive");
+    }
+    if n.contains("dropbox") {
+        return Some("dropbox");
+    }
+    if n.contains("onedrive") || n.contains("skydrive") {
+        return Some("onedrive");
+    }
+    if n.contains("icloud") {
+        return Some("icloud");
+    }
+    None
+}
+
+/// The embedded official logo SVG bytes for a cloud provider brand, or `None` if unknown.
+/// Baked into the binary so installed rfiles shows them too (not just this checkout).
+pub(crate) fn cloud_logo_bytes(name: &str) -> Option<&'static [u8]> {
+    match name {
+        "google-drive" => Some(GOOGLE_DRIVE_SVG),
+        "dropbox" => Some(DROPBOX_SVG),
+        "onedrive" => Some(ONEDRIVE_SVG),
+        "icloud" => Some(ICLOUD_SVG),
+        _ => None,
+    }
+}
+
+/// The official logo for a cloud row resolved from its theme names (most specific first).
+/// `cloud_theme` puts the provider's brand at index 0, so a match there means an official
+/// logo; anything else means no embedded logo is available.
+pub(crate) fn cloud_logo_brand_for_theme(names: &[String]) -> Option<&'static str> {
+    match names.first().map(String::as_str) {
+        Some("google-drive") => Some("google-drive"),
+        Some("dropbox") => Some("dropbox"),
+        Some("onedrive") => Some("onedrive"),
+        Some("icloud") => Some("icloud"),
+        _ => None,
+    }
+}
+
+/// The official provider logo rendered full-colour from the embedded SVG.
+/// gpui's `svg()` element paints only a monochrome alpha mask (and nothing without a text
+/// colour), so the logos need to go through the rasterizer as images instead. Cached on the
+/// UI thread for the life of the app.
+pub(crate) fn cloud_logo_image(brand: &'static str, px: u32, cx: &mut App) -> Option<std::sync::Arc<RenderImage>> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static LOGOS: RefCell<HashMap<(&'static str, u32), std::sync::Arc<RenderImage>>> = RefCell::new(HashMap::new());
+    }
+    if let Some(img) = LOGOS.with(|m| m.borrow().get(&(brand, px)).cloned()) {
+        return Some(img);
+    }
+    let data = cloud_logo_bytes(brand)?;
+    let renderer = cx.svg_renderer();
+    let parsed = renderer.parse_svg(data).ok()?;
+    let target = px.saturating_mul(2).max(16) as i32;
+    let img = renderer
+        .render_parsed(&parsed, SvgSize::Size(Size::new(DevicePixels(target), DevicePixels(target))))
+        .ok()?;
+    LOGOS.with(|m| {
+        m.borrow_mut().insert((brand, px), img.clone());
+    });
+    Some(img)
+}
+
+/// The official logo SVGs, baked in at compile time.
+const GOOGLE_DRIVE_SVG: &[u8] = include_bytes!("../assets/icons/cloud/google-drive.svg");
+const DROPBOX_SVG: &[u8] = include_bytes!("../assets/icons/cloud/dropbox.svg");
+const ONEDRIVE_SVG: &[u8] = include_bytes!("../assets/icons/cloud/onedrive.svg");
+const ICLOUD_SVG: &[u8] = include_bytes!("../assets/icons/cloud/icloud.svg");
+
 /// Cloud folders (OneDrive, Dropbox, iCloud, Google Drive) and WSL distributions.
 fn load_cloud_and_wsl() -> Vec<Pinned> {
     let mut out = Vec::new();
-    let mut add = |title: String, path: PathBuf, icon: L| {
+    let mut add = |title: String, path: PathBuf, icon: L, brand: &[&'static str]| {
         if path.is_dir() && !out.iter().any(|p: &Pinned| p.path == path) {
-            let theme = pin_theme(&path, &["folder-cloud"]);
+            let theme = cloud_theme(brand);
             out.push(Pinned { title, path, icon, theme });
         }
     };
     for (var, title) in [("OneDriveConsumer", "OneDrive"), ("OneDriveCommercial", "OneDrive (Work)"), ("OneDrive", "OneDrive")] {
         if let Some(v) = std::env::var_os(var) {
-            add(title.into(), PathBuf::from(v), L::Cloud);
+            add(title.into(), PathBuf::from(v), L::Cloud, &["onedrive"]);
         }
     }
     if let Some(home) = dirs::home_dir() {
-        add("iCloud Drive".into(), home.join("iCloudDrive"), L::Cloud);
-        add("Dropbox".into(), home.join("Dropbox"), L::Cloud);
+        add("iCloud Drive".into(), home.join("iCloudDrive"), L::Cloud, &["icloud"]);
+        add("Dropbox".into(), home.join("Dropbox"), L::Cloud, &["dropbox"]);
     }
     if let Some(local) = dirs::data_local_dir() {
         // Dropbox records its real location in info.json
@@ -235,13 +324,13 @@ fn load_cloud_and_wsl() -> Vec<Pinned> {
             if let Some(i) = t.find("\"path\": \"") {
                 let rest = &t[i + 9..];
                 if let Some(j) = rest.find('"') {
-                    add("Dropbox".into(), PathBuf::from(rest[..j].replace("\\\\", "\\")), L::Cloud);
+                    add("Dropbox".into(), PathBuf::from(rest[..j].replace("\\\\", "\\")), L::Cloud, &["dropbox"]);
                 }
             }
         }
     }
     for letter in ['G', 'H'] {
-        add("Google Drive".into(), PathBuf::from(format!("{letter}:\\My Drive")), L::Cloud);
+        add("Google Drive".into(), PathBuf::from(format!("{letter}:\\My Drive")), L::Cloud, &["google-drive"]);
     }
     out
 }

@@ -20,6 +20,7 @@ use crate::settings::{
     self, AnimPref, BackdropPref, ClickPref, DefaultView, DeletePref, EllipsisPos, IdePref, ScrollbarBehavior, ScrollSpeed, Settings, StartupPref, TerminalBg, TerminalLayout, ThemePref,
 };
 use crate::t;
+use crate::places;
 use crate::look::config::LookSettings;
 use crate::theme::{self, Palette};
 
@@ -2988,9 +2989,13 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 .gap_3()
                 .items_center()
                 .child(
-                    Icon::new(if mounted { L::FolderOpen } else { L::Cloud })
-                        .size(px(16.))
-                        .text_color(if mounted { p.text_secondary } else { p.text_tertiary }),
+                    match places::cloud_brand(&f.name).and_then(|b| places::cloud_logo_image(b, 32, cx)) {
+                        Some(im) => img(im).size(px(16.)).flex_shrink_0().into_any_element(),
+                        None => Icon::new(if mounted { L::FolderOpen } else { L::Cloud })
+                            .size(px(16.))
+                            .text_color(if mounted { p.text_secondary } else { p.text_tertiary })
+                            .into_any_element(),
+                    },
                 )
                 .child(
                     v_flex()

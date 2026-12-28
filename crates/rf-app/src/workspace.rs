@@ -4220,7 +4220,7 @@ impl Workspace {
         let cloud_dim = cloud_row.as_ref().is_some_and(|(_, mounted)| !*mounted);
         let cloud_click = cloud_row.clone();
         let cloud_right = cloud_row.clone();
-        let cloud_mid = cloud_row;
+        let cloud_mid = cloud_row.clone();
         let drop_dir = if cloud_dim { None } else { target.path().map(Path::to_path_buf) };
         let me_drop = cx.entity().downgrade();
         let drop_bg = p.selection;
@@ -4250,6 +4250,20 @@ impl Workspace {
                 None => None,
             };
             if let Some(im) = got {
+                icon_el = img(im).size(px(size)).flex_shrink_0().into_any_element();
+            }
+        }
+        // cloud folders wear their official logo instead of a folder glyph — rclone rows
+        // (cloud_row) and env-detected places (SideThemed::Folder) alike
+        let cloud_brand = cloud_row
+            .as_ref()
+            .and_then(|(name, _)| places::cloud_brand(name))
+            .or_else(|| match themed {
+                Some(SideThemed::Folder(names)) => places::cloud_logo_brand_for_theme(names),
+                _ => None,
+            });
+        if let Some(brand) = cloud_brand {
+            if let Some(im) = places::cloud_logo_image(brand, SIDEBAR_ICON_PX, cx) {
                 icon_el = img(im).size(px(size)).flex_shrink_0().into_any_element();
             }
         }
