@@ -431,6 +431,27 @@ fn button(id: impl Into<ElementId>, p: &Palette, label: impl Into<SharedString>,
         .into_any_element()
 }
 
+/// An icon-only [`button`]: the same box, square, the meaning carried by a tooltip.
+fn icon_button(id: impl Into<ElementId>, p: &Palette, icon: L, tip: impl Into<SharedString>, run: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
+    let tip = tip.into();
+    div()
+        .id(id)
+        .size(px(32.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme::RADIUS_SM)
+        .bg(p.hover)
+        .border_1()
+        .border_color(p.border)
+        .hover(|s| s.bg(p.pressed))
+        .active(|s| s.opacity(0.8))
+        .child(Icon::new(icon).size(px(16.)).text_color(p.text_secondary))
+        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+        .on_click(move |_, window, cx| run(window, cx))
+        .into_any_element()
+}
+
 /// A button shown inactive; clicking it does nothing.
 fn disabled_button(id: impl Into<ElementId>, p: &Palette, label: impl Into<SharedString>) -> AnyElement {
     div()
@@ -775,7 +796,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App) -> AnyElement {
                         })),
                 )
                 .child(
-                    // Below 500 px wide the content scrolls sideways instead of squeezing, so
+                    // Below 650 px wide the content scrolls sideways instead of squeezing, so
                     // every page keeps its shape on small windows. The width is in logical
                     // pixels, so it scales with the display's DPI like everything else — a 4K
                     // screen at 200% gets the same layout, in physically larger windows.
@@ -787,7 +808,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App) -> AnyElement {
                             .track_scroll(&xscroll)
                             .child(
                                 v_flex()
-                                    .min_w(px(500.))
+                                    .min_w(px(650.))
                                     .h_full()
                                     .child(
                                         div()
@@ -2934,7 +2955,7 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             .gap_2()
             .items_center()
             .child(div().text_xs().text_color(p.text_secondary).child(format!("rclone {}", st.version.as_deref().unwrap_or("?"))))
-            .child(button("cloud-refresh", p, t!("Refresh"), |_, cx| cloud::refresh(cx)))
+            .child(icon_button("cloud-refresh", p, L::RefreshCw, t!("Refresh"), |_, cx| cloud::refresh(cx)))
             .into_any_element()
     } else {
         h_flex()
@@ -3040,7 +3061,7 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     let n = shown.clone();
                     move |_, cx| cloud_move_dialog(&n, cx)
                 }))
-                .child(button(("cloud-del", i), p, t!("Remove"), {
+                .child(icon_button(("cloud-del", i), p, L::Trash, t!("Remove"), {
                     let n = shown.clone();
                     move |window, cx| cloud::confirm_remove(&n, window, cx)
                 })),
@@ -3063,15 +3084,18 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         .py_3()
         .gap_3()
         .child(button("cloud-new", p, t!("Add cloud folder"), |window, cx| crate::cloud_add::open(window, cx)))
-        // always there, but inactive while every mount already has a cloud folder
-        .child(if st.stray.is_empty() {
-            disabled_button("cloud-adopt", p, t!("Adopt an existing mount"))
-        } else {
-            button("cloud-adopt", p, t!("Adopt an existing mount"), |window, cx| cloud::adopt_dialog(window, cx))
-        })
         .when(st.bin.is_some() && unmounted > 1, |d| d.child(button("cloud-all", p, t!("Mount all"), |_, cx| cloud::mount_all(cx))));
     let in_sidebar = !s.sidebar_hidden.iter().any(|h| h == "cloudfolders");
     vec![
+        // the sidebar switch leads: whether the section shows at all is the first choice
+        // about cloud folders, the list below is what it shows
+        card(
+            p,
+            L::PanelLeft,
+            t!("Cloud Folders in the sidebar"),
+            Some(t!("One row per folder under a section of its own; an unmounted row opens after mounting it.")),
+            sw("cloudfolders-sidebar", p, in_sidebar, |s, v| show_section(s, "cloudfolders", v)),
+        ),
         shell(p)
             .child(head)
             .children(note)
@@ -3080,13 +3104,6 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             .child(div().h(px(1.)).bg(p.divider))
             .child(tools)
             .into_any_element(),
-        card(
-            p,
-            L::PanelLeft,
-            t!("Cloud Folders in the sidebar"),
-            Some(t!("One row per folder under a section of its own; an unmounted row opens after mounting it.")),
-            sw("cloudfolders-sidebar", p, in_sidebar, |s, v| show_section(s, "cloudfolders", v)),
-        ),
     ]
 }
 

@@ -1,25 +1,24 @@
 //! Cloud folders (Settings → Cloud folders): folders on rclone accounts — Google Drive,
 //! OneDrive, SFTP, … — mounted as ordinary folders by the system's rclone. This module
 //! keeps rclone's live state (installed? which version? what is mounted?) and the actions
-//! the settings page and the sidebar rows offer: mount, unmount, install rclone, adopt a
-//! mount started outside rfiles. The "Add cloud folder" window — the whole connection,
-//! account and folder, in one window — lives in [`crate::cloud_add`].
+//! the settings page and the sidebar rows offer: mount, unmount, install rclone — and a
+//! mount started outside rfiles is taken over on its own, no asking. The "Add cloud
+//! folder" window — the whole connection, account and folder, in one window — lives in
+//! [`crate::cloud_add`].
 //!
 //! No daemon of ours: mounts are rclone's own `--daemon` mode, so they outlive rfiles,
 //! and they are found by reading /proc/mounts — which also sees mounts started elsewhere.
 //! The settings page's markup lives in `cloud_page.rs` (a child of Settings), the sidebar
 //! section in `cloud_sidebar.rs` (a child of the workspace).
 
-use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::StreamExt as _;
 use gpui_kit::*;
 
-use crate::prompt::{self, Choice, Kind};
+use crate::prompt::{self, Kind};
 use crate::settings::{self, CloudFolder, Settings};
 use crate::t;
 
@@ -42,8 +41,6 @@ pub struct Status {
     pub error: Option<String>,
     /// The last success line ("Mounted Photos."), shown the same place until the next.
     pub note: Option<String>,
-    /// The folders mounted outside rfiles, waiting to be adopted (the page's hint).
-    pub stray: Vec<rf_linux::rclone::Mount>,
 }
 impl Global for Status {}
 
@@ -59,12 +56,6 @@ pub(crate) fn edit(cx: &mut App, f: impl FnOnce(&mut Status)) {
     f(cx.global_mut::<Status>());
 }
 
-/// Stray = live mounts no enabled or disabled entry owns yet (an adopted mount stops
-/// being a stray the moment its entry exists, whether enabled or not).
-fn strays(folders: &[CloudFolder], mounts: &[rf_linux::rclone::Mount]) -> Vec<rf_linux::rclone::Mount> {
-    mounts.iter().filter(|m| !folders.iter().any(|f| f.mount_point == m.path)).cloned().collect()
-}
-
 /// Reads rclone's state (the program, its version, the mount table) in the background;
 /// every window redraws when it arrives.
 pub fn refresh(cx: &mut App) {
@@ -76,14 +67,13 @@ pub fn refresh(cx: &mut App) {
     cx.spawn(async move |cx| {
         let (bin, version, mounts) = work.await;
         let _ = cx.update(|cx| {
-            let folders = cx.global::<Settings>().cloud_folders.clone();
             edit(cx, |s| {
                 s.checked = true;
                 s.bin = bin;
                 s.version = version;
-                s.stray = strays(&folders, &mounts);
                 s.mounts = mounts;
             });
+            adopt_new_mounts(cx);
             cx.refresh_windows();
         });
     })
@@ -110,11 +100,10 @@ pub fn init(cx: &mut App) {
             let changed = cx.update(|cx| cx.try_global::<Status>().is_none_or(|s| s.mounts != mounts));
             if changed {
                 let _ = cx.update(|cx| {
-                    let folders = cx.global::<Settings>().cloud_folders.clone();
                     edit(cx, |s| {
-                        s.stray = strays(&folders, &mounts);
                         s.mounts = mounts;
                     });
+                    adopt_new_mounts(cx);
                     cx.refresh_windows();
                 });
             }
@@ -511,75 +500,28 @@ pub fn install_package_dialog(window: &mut Window, cx: &mut App) {
 
 // ---------------------------------------------------------------- adopt
 
-/// Brings a mount started outside rfiles (a plain `rclone mount` in a terminal, say) into
-/// the list: a folder is made for it, pointing at the running mount, nothing is remounted.
-pub fn adopt_dialog(window: &mut Window, cx: &mut App) {
-    let st = status(cx);
-    let strays = st.stray.clone();
+/// Takes over every rclone mount no cloud folder entry owns yet — one started outside
+/// rfiles, by hand or by another tool: a folder is made for it, pointing at the running
+/// mount, and nothing is remounted or asked. The mount was the user's own doing, so
+/// rfiles simply lists it from here on; the name defaults to the remote's, kept unique
+/// the way every folder's is.
+fn adopt_new_mounts(cx: &mut App) {
+    let mounts = cx.global::<Status>().mounts.clone();
+    let strays: Vec<rf_linux::rclone::Mount> = {
+        let folders = cx.global::<Settings>().cloud_folders.clone();
+        mounts.iter().filter(|m| !folders.iter().any(|f| f.mount_point == m.path)).cloned().collect()
+    };
     if strays.is_empty() {
-        prompt::show(
-            t!("Nothing to adopt"),
-            Some(t!("Every rclone mount already has a cloud folder.").to_string()),
-            None,
-            vec![prompt::Button::cancel()],
-            window,
-            cx,
-        );
         return;
     }
-    let ix = Rc::new(Cell::new(0));
-    let choices = vec![Choice {
-        label: t!("Mount found").into(),
-        options: strays.iter().map(|m| format!("{} → {}", m.remote, m.path.display()).into()).collect(),
-        selected: ix.clone(),
-        on_change: None,
-    }];
-    let adopt = prompt::Button::new(t!("Adopt"), Kind::Primary, move |_v, window, cx| {
-        let m = strays[ix.get()].clone();
-        // the name defaults to the remote's, kept unique the way every folder's is
-        let base = m.remote.split(':').next().unwrap_or("cloud").to_string();
-        let taken: Vec<String> = cx.global::<Settings>().cloud_folders.iter().map(|f| f.name.clone()).collect();
-        let name = unique_name(&taken, &base);
-        window.defer(cx, move |window, cx| name_for_mount_dialog(m, name, window, cx));
-        Ok(())
-    });
-    prompt::show_with(
-        t!("Adopt an existing mount"),
-        Some(t!("This rclone mount was started outside rfiles. A cloud folder will point at it; the mount itself keeps running.").to_string()),
-        None,
-        choices,
-        vec![adopt, prompt::Button::cancel()],
-        window,
-        cx,
-    );
-}
-
-fn name_for_mount_dialog(m: rf_linux::rclone::Mount, name: String, window: &mut Window, cx: &mut App) {
-    let where_ = format!("{} → {}", m.remote, m.path.display());
-    let save = prompt::Button::new(t!("Add"), Kind::Primary, move |value, _window, cx| {
-        let name = value.unwrap_or_default().trim().to_string();
-        if name.is_empty() {
-            return Err(t!("Enter a name").to_string());
+    settings::update(cx, |s| {
+        for m in strays {
+            let base = m.remote.split(':').next().unwrap_or("cloud").to_string();
+            let taken: Vec<String> = s.cloud_folders.iter().map(|f| f.name.clone()).collect();
+            let name = unique_name(&taken, &base);
+            s.cloud_folders.push(CloudFolder { name, remote: m.remote, mount_point: m.path, ..Default::default() });
         }
-        settings::update(cx, |s| {
-            if s.cloud_folders.iter().any(|f| f.name == name) {
-                return;
-            }
-            s.cloud_folders.push(CloudFolder { name: name.clone(), remote: m.remote.clone(), mount_point: m.path.clone(), ..Default::default() });
-        });
-        if folder(cx, &name).is_none() {
-            return Err(t!("A cloud folder with that name already exists").to_string());
-        }
-        Ok(())
     });
-    prompt::show(
-        t!("Cloud Folder name"),
-        Some(where_),
-        Some((name, String::new())),
-        vec![save, prompt::Button::cancel()],
-        window,
-        cx,
-    );
 }
 
 /// `want` with " 2", " 3", … behind it until no taken name matches.
