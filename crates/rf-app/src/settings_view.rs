@@ -3062,7 +3062,7 @@ fn cloud(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         .px_4()
         .py_3()
         .gap_3()
-        .child(button("cloud-new", p, t!("New cloud folder"), |window, cx| crate::cloud_add::open(window, cx)))
+        .child(button("cloud-new", p, t!("Add cloud folder"), |window, cx| crate::cloud_add::open(window, cx)))
         // always there, but inactive while every mount already has a cloud folder
         .child(if st.stray.is_empty() {
             disabled_button("cloud-adopt", p, t!("Adopt an existing mount"))

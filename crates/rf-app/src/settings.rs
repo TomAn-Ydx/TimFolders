@@ -553,7 +553,8 @@ pub enum WebSearch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AddressBarButtons {
-    /// Legacy: the command palette button, now one of `addrbar`'s.
+    /// Legacy: the command palette button — the address bar no longer wears it; the chip
+    /// waits in the shared palette instead.
     pub command_palette: bool,
     pub search: bool,
     /// Legacy: the hidden items button, now one of `addrbar`'s.
@@ -659,6 +660,9 @@ pub struct Settings {
     /// Whether the address bar's old list was carried into the new one, where the navigation
     /// buttons are list items and the spacer is the field (`migrate`).
     pub addr_nav_offered: bool,
+    /// Whether the command palette button was taken off the address bar once — the palette is
+    /// reachable by its shortcut, and its chip waits in the shared palette (`migrate`).
+    pub addrbar_palette_dropped: bool,
     /// Columns view: the current folder stands in the leftmost column; its parents are still
     /// there, to the left, reached by scrolling.
     pub columns_from_folder: bool,
@@ -996,6 +1000,7 @@ impl Default for Settings {
             addrbar: None,
             addrbar_basket: Vec::new(),
             addr_nav_offered: false,
+            addrbar_palette_dropped: false,
             columns_from_folder: false,
             show_hidden: false,
             preview_open: true,
@@ -1449,10 +1454,15 @@ impl Settings {
                 if id == "split" {
                     continue;
                 }
-                if on {
+                // The palette button is gone from the address bar for good — the palette is
+                // reachable by its shortcut, and its chip waits in the shared palette — so it
+                // migrates into the basket whatever the old toggle said.
+                if id == "palette" || !on {
+                    if !self.commandbar_basket.iter().any(|x| x == id) {
+                        self.commandbar_basket.push(id.to_string());
+                    }
+                } else {
                     bar.push(id.to_string());
-                } else if !self.commandbar_basket.iter().any(|x| x == id) {
-                    self.commandbar_basket.push(id.to_string());
                 }
             }
             self.addrbar = Some(bar);
@@ -1479,6 +1489,18 @@ impl Settings {
                 self.addrbar = Some(list);
             }
             self.addr_nav_offered = true;
+        }
+        // Once: the command palette button comes off the address bar — the palette is
+        // reachable by its shortcut (Ctrl+Shift+P), and its chip waits in the shared
+        // palette for anyone who wants it on a bar. Off the bars that already wore it
+        // (the old migration put it there), back into the shared palette.
+        if !self.addrbar_palette_dropped {
+            if let Some(bar) = self.addrbar.as_mut() {
+                if crate::commandbar::take(bar, "palette").is_some() && !self.commandbar_basket.iter().any(|x| x == "palette") {
+                    self.commandbar_basket.push("palette".to_string());
+                }
+            }
+            self.addrbar_palette_dropped = true;
         }
         // The common commands start hidden in the shared palette: a file from before they
         // existed never saw them stored, and one that never touched them must not lose them.
@@ -1730,6 +1752,28 @@ mod tests {
         let mut s = super::Settings::parse_lenient("default_view = \"grid\"\n").unwrap();
         s.migrate();
         assert_eq!(s.default_view, super::DefaultView::Grid);
+    }
+
+    /// The command palette button leaves the address bar once: off the bars that already wore
+    /// it (the old migration put it there), back into the shared palette — while a bar that
+    /// chose it afterwards keeps it, and a fresh migration never puts it there.
+    #[test]
+    fn the_palette_button_leaves_the_address_bar_once() {
+        // a file from before the change: the old toggle put it on the bar; it comes off
+        let mut s = super::Settings::parse_lenient("addrbar = [\"back\", \"palette\", \"#spacer\"]\n").unwrap();
+        s.migrate();
+        assert!(!s.addr_items().contains(&"palette".to_string()), "off the bar");
+        assert!(s.commandbar_basket.contains(&"palette".to_string()), "the chip waits in the shared palette");
+        assert!(s.addrbar_palette_dropped);
+        // chosen afterwards: stays
+        let mut s = super::Settings::parse_lenient("addrbar_palette_dropped = true\naddrbar = [\"palette\"]\n").unwrap();
+        s.migrate();
+        assert!(s.addr_items().contains(&"palette".to_string()), "a deliberate choice is kept");
+        // and a fresh migration of the old toggles never puts it on the bar
+        let mut s = super::Settings::parse_lenient("[address_bar_buttons]\ncommand_palette = true\n").unwrap();
+        s.migrate();
+        assert!(!s.addr_items().contains(&"palette".to_string()), "the migration no longer puts it there");
+        assert!(s.commandbar_basket.contains(&"palette".to_string()));
     }
 
     use super::{Settings, ThemePref};

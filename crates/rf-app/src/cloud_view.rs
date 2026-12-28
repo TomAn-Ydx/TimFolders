@@ -51,7 +51,16 @@ impl Workspace {
                 .child(t)
         };
         let order = cx.global::<Settings>().sidebar_sections_ordered();
-        let fold = self.sidebar_fold(header(t!("Cloud Folders")), t!("Cloud Folders"), "cloudfolders", !rail && folded_key, rail, p, cx);
+        let mut head = header(t!("Cloud Folders"));
+        if !rail {
+            // right-click on the heading: the section's own menu (the settings page, the
+            // wizard); the propagation stops so the fold toggle and the drag stay left-only
+            head = head.on_mouse_down(MouseButton::Right, cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.cloud_section_menu(window, cx);
+            }));
+        }
+        let fold = self.sidebar_fold(head, t!("Cloud Folders"), "cloudfolders", !rail && folded_key, rail, p, cx);
         els.push(self.section_head("cloudfolders", t!("Cloud Folders"), fold, rail, &order, cx));
         if !rail && folded_key {
             return;
@@ -191,6 +200,29 @@ impl Workspace {
             let n = name.clone();
             move |window, cx| cloud::confirm_remove(&n, window, cx)
         }));
+        crate::fluent_menu::show(crate::fluent_menu::Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
+    }
+
+    /// Right-click on the section's heading: the two commands that belong to the section
+    /// itself — the settings page where folders are mounted and switched, and the wizard
+    /// for a new folder.
+    pub(super) fn cloud_section_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::fluent_menu::{Item, MenuIcon};
+        let me = cx.entity().downgrade();
+        let items = vec![
+            Item::action(t!("Settings"), MenuIcon::Lucide(L::Settings), {
+                let me = me.clone();
+                move |window, cx| {
+                    let _ = me.update(cx, |ws, cx| {
+                        crate::settings_view::open_page(crate::settings_view::Page::Cloud, cx);
+                        ws.open_settings_tab(window, cx);
+                    });
+                }
+            }),
+            Item::action(t!("Add cloud folder"), MenuIcon::Lucide(L::CirclePlus), move |window, cx| {
+                crate::cloud_add::open(window, cx);
+            }),
+        ];
         crate::fluent_menu::show(crate::fluent_menu::Menu { quick: Vec::new(), items }, window.mouse_position(), window, cx);
     }
 }

@@ -5,7 +5,7 @@
 //! like the icon picker and the Properties window) of a fixed size: the compositor blocks
 //! the window it was opened from while this one is up, and lifts the block when it closes.
 //! The account behind the folder isn't editable — remove the folder and add it again for
-//! that (the New cloud folder window in [`crate::cloud_add`] walks the whole connection
+//! that (the Add cloud folder window in [`crate::cloud_add`] walks the whole connection
 //! through in one window).
 
 use gpui_kit::assets::IconName as L;

@@ -5082,6 +5082,15 @@ impl FolderView {
         })
     }
 
+    /// Whether the location is inside one of the user's cloud folders: under an rclone
+    /// mount its files live in the cloud and are fetched when opened, so their Sync state
+    /// is "online-only", not "available on this device".
+    fn location_in_cloud_folder(&self, cx: &App) -> bool {
+        self.location()
+            .path()
+            .is_some_and(|p| cx.global::<crate::settings::Settings>().cloud_folders.iter().any(|f| p.starts_with(&f.mount_point)))
+    }
+
     /// Which Details columns show: the ones turned on that make sense here (git inside a
     /// repository, sync with cloud files, location in search); what doesn't fit the pane
     /// scrolls sideways beside the Name column.
@@ -5090,7 +5099,7 @@ impl FolderView {
         const PINNED: u32 = 0x80000;
         // the column talks about sync state, so it shows where there is any: a folder with
         // cloud entries (placeholders or pinned — a sync client's), or one of the user's own
-        // cloud folders, whose files are all "on this device" under an rclone mount
+        // cloud folders, whose files an rclone mount fetches from the cloud when opened
         let cloud = c.sync && self.location().path().is_some() && {
             let cloud_entries = match self.cloud_cache.get() {
                 Some((g, any)) if g == self.entries_gen => any,
@@ -5100,7 +5109,7 @@ impl FolderView {
                     any
                 }
             };
-            cloud_entries || self.location().path().is_some_and(|p| cx.global::<crate::settings::Settings>().cloud_folders.iter().any(|f| p.starts_with(&f.mount_point)))
+            cloud_entries || self.location_in_cloud_folder(cx)
         };
         let w = self.col_widths(cx);
         // every column that's on and makes sense here is shown: what doesn't fit the pane is
@@ -5619,6 +5628,9 @@ impl FolderView {
         let drop_border = p.accent;
         let loc_col = self.location_column();
         let prefs = cx.global::<crate::settings::Settings>();
+        // inside one of the user's cloud folders: an rclone mount fetches the files from the
+        // cloud when opened, so the Sync column says "online-only" for them (see the cell)
+        let in_cloud_folder = self.location_in_cloud_folder(cx);
         let show_ext = prefs.show_extensions;
         let checkboxes = prefs.show_checkboxes;
         let hover_select = prefs.select_on_hover;
@@ -5802,13 +5814,17 @@ impl FolderView {
                 })
             });
             // OneDrive & co. (Files' sync status): online-only = cloud, kept here = tick;
-            // the cell is the icon alone, the meaning a tooltip
+            // the cell is the icon alone, the meaning a tooltip. Under an rclone mount no
+            // file is marked by a sync client — the files live in the cloud and are fetched
+            // when opened — so those say "online-only" too, whatever the cache mode
             let sync_cell = col_sync.then(|| {
                 const PINNED: u32 = 0x80000;
                 let (icon, color, label) = if e.is_cloud_placeholder() {
                     (L::Cloud, p.accent, t!("Online-only"))
                 } else if e.attrs & PINNED != 0 {
                     (L::CircleCheck, gpui_kit::rgb(0x2EA043).into(), t!("Always keep on this device"))
+                } else if in_cloud_folder {
+                    (L::Cloud, p.accent, t!("Online-only"))
                 } else {
                     (L::CircleCheck, p.text_tertiary, t!("Available on this device"))
                 };

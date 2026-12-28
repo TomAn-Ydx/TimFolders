@@ -1,4 +1,4 @@
-//! The "New cloud folder" window: the whole connection on one page. The account is set
+//! The "Add cloud folder" window: the whole connection on one page. The account is set
 //! up right here — the service, its name, the provider's own fields (drawn from rclone's
 //! option schema, so FTP, SMB, SFTP, WebDAV and the cloud services all get the form they
 //! need), the browser sign-in when the provider wants one — and the folder it serves is
@@ -228,7 +228,7 @@ fn provider_glyph(name: &str) -> L {
 
 // ---------------------------------------------------------------- the window
 
-/// Starts "New cloud folder": one window, one page — the account is set up on it, and
+/// Starts "Add cloud folder": one window, one page — the account is set up on it, and
 /// the folder it will serve is chosen on it.
 pub fn open(window: &mut Window, cx: &mut App) {
     if cloud::status(cx).bin.is_none() {
@@ -1694,7 +1694,7 @@ impl Render for AddView {
             window.set_background_appearance(backdrop.appearance());
         }
         // the title never changes: the whole connection is on this one page
-        let title = t!("New cloud folder").to_string();
+        let title = t!("Add cloud folder").to_string();
         window.set_window_title(&title);
         // the window wears a server-plus picture — "a new server is being added": the
         // Lucide glyph itself (no theme picture to borrow), handed over once

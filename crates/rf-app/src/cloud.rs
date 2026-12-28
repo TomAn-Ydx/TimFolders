@@ -2,7 +2,7 @@
 //! OneDrive, SFTP, … — mounted as ordinary folders by the system's rclone. This module
 //! keeps rclone's live state (installed? which version? what is mounted?) and the actions
 //! the settings page and the sidebar rows offer: mount, unmount, install rclone, adopt a
-//! mount started outside rfiles. The "New cloud folder" window — the whole connection,
+//! mount started outside rfiles. The "Add cloud folder" window — the whole connection,
 //! account and folder, in one window — lives in [`crate::cloud_add`].
 //!
 //! No daemon of ours: mounts are rclone's own `--daemon` mode, so they outlive rfiles,

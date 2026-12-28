@@ -827,8 +827,10 @@ impl Preview {
             props = props.child(prop_row(&p, t!("Size"), format!("{} ({} {})", format::size(e.size), group(e.size), t!("bytes"))));
         }
         // the item's sync state, like the details view's Sync column: cloud glyph = online-only
-        // (not synced yet), tick = on this device, green tick = always kept here. Only where it
-        // means something: entries a sync client marks, or anything inside the user's cloud folders
+        // (the file lives in the cloud, fetched when opened), green tick = always kept here.
+        // Only where it means something: entries a sync client marks, or anything inside the
+        // user's cloud folders — under an rclone mount no file is marked, and they all live
+        // in the cloud, so those are "online-only" too
         {
             const PINNED: u32 = 0x80000;
             let in_cloud_folder = cx
@@ -842,7 +844,7 @@ impl Preview {
                 } else if e.attrs & PINNED != 0 {
                     (L::CircleCheck, gpui_kit::rgb(0x2EA043).into(), t!("Always keep on this device"))
                 } else {
-                    (L::CircleCheck, p.text_tertiary, t!("Available on this device"))
+                    (L::Cloud, p.accent, t!("Online-only"))
                 };
                 props = props.child(
                     h_flex()
