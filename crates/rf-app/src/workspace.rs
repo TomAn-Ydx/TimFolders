@@ -22,7 +22,7 @@ use crate::theme::{self, Palette};
 // the sidebar's folder groups under the pins (setting `sidebar_groups_on`): their headings, rows and New group button
 #[path = "sidebar_groups_view.rs"]
 mod sidebar_groups_view;
-// KDE Connect devices under Network (`Settings::kde_connect`): rows, menus and actions
+// KDE Connect devices in their own sidebar section after Network (`Settings::kde_connect`): rows, menus and actions
 #[path = "kde_connect_view.rs"]
 mod kde_connect_view;
 // rclone cloud folders (`Settings::cloud_folders`): rows, menus and mount actions
@@ -4790,7 +4790,7 @@ impl Workspace {
                 }));
             }
         }
-        // KDE Connect devices, under Network (independent of whether Network is shown)
+        // KDE Connect devices, in a section of their own after Network (independent of whether Network is shown)
         col = self.append_kde_connect(col, &cur, rail, p, cx);
         // rclone cloud folders, after KDE Connect (`Settings::cloud_folders`)
         col = self.append_cloud(col, &cur, rail, p, cx);

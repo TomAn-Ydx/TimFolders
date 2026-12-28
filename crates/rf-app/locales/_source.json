@@ -7807,5 +7807,10 @@
   "id": "bd79b37d",
   "en": "Saving…",
   "new": true
+ },
+ {
+  "id": "97aee325",
+  "en": "Paired KDE Connect devices in their own sidebar section",
+  "new": true
  }
 ]

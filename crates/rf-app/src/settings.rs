@@ -680,7 +680,7 @@ pub struct Settings {
     pub sidebar_groups: Vec<SidebarGroup>,
     /// The sidebar's folder groups and their New group button (Settings › Appearance › Sidebar sections; off by default).
     pub sidebar_groups_on: bool,
-    /// KDE Connect devices under the sidebar's Network section (off by default: no section and no daemon polling).
+    /// KDE Connect devices in a section of their own in the sidebar, after Network (off by default: no section and no daemon polling).
     pub kde_connect: bool,
     /// The cloud folders of Settings › Cloud folders: rclone folders mounted as ordinary folders (see [`CloudFolder`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]

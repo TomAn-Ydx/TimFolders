@@ -1773,7 +1773,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 sub(
                     &pp,
                     t!("KDE Connect"),
-                    Some(t!("Paired KDE Connect devices under Network")),
+                    Some(t!("Paired KDE Connect devices in their own sidebar section")),
                     switch("sb-kde-connect", &pp, kde_connect, move |_, cx| settings::update(cx, |s| s.kde_connect = !kde_connect)),
                 ),
                 sub(&pp, t!("Tags"), None, switch("sb-tags", &pp, shown("tags"), {

@@ -29,31 +29,37 @@ pub fn shares(_server: &str) -> std::io::Result<Vec<Share>> {
 }
 /// Linux: the network bookmarks of KDE (`~/.local/share/user-places.xbel`, Dolphin's places)
 /// and GTK (`~/.config/gtk-3.0/bookmarks`): (name, URL). Opening one mounts it
-/// (`remote::mount`).
+/// (`remote::mount`). KDE Connect device bookmarks (`kdeconnect://…`) are left out: those
+/// devices have the sidebar's KDE Connect section of their own and must not also show up
+/// under Network.
 pub fn network_shortcuts() -> Vec<(String, PathBuf)> {
+    let xbel = dirs::data_dir().and_then(|d| std::fs::read_to_string(d.join("user-places.xbel")).ok()).unwrap_or_default();
+    let bookmarks = dirs::config_dir().and_then(|c| std::fs::read_to_string(c.join("gtk-3.0/bookmarks")).ok()).unwrap_or_default();
+    shortcuts_from(&xbel, &bookmarks)
+}
+
+/// The shortcuts in the two bookmark files' contents (KDE's XBEL and GTK's one-per-line
+/// `href name`), deduplicated and sorted by name (see [`network_shortcuts`]).
+fn shortcuts_from(xbel: &str, bookmarks: &str) -> Vec<(String, PathBuf)> {
     let mut out: Vec<(String, PathBuf)> = Vec::new();
     let mut add = |name: String, href: &str| {
         let Some(url) = crate::remote::to_url(href) else { return };
+        // a KDE Connect device belongs under the sidebar's KDE Connect section, not Network
+        if url.starts_with("kdeconnect://") {
+            return;
+        }
         if out.iter().any(|(_, u)| u.as_os_str() == url.as_str()) {
             return;
         }
         let name = if name.trim().is_empty() { url.split_once("://").map_or(url.as_str(), |(_, r)| r).trim_end_matches('/').to_string() } else { name };
         out.push((name, PathBuf::from(url)));
     };
-    if let Some(data) = dirs::data_dir()
-        && let Ok(xml) = std::fs::read_to_string(data.join("user-places.xbel"))
-    {
-        for (href, title) in xbel_bookmarks(&xml) {
-            add(title, &href);
-        }
+    for (href, title) in xbel_bookmarks(xbel) {
+        add(title, &href);
     }
-    if let Some(cfg) = dirs::config_dir()
-        && let Ok(text) = std::fs::read_to_string(cfg.join("gtk-3.0/bookmarks"))
-    {
-        for line in text.lines() {
-            let (href, name) = line.split_once(' ').unwrap_or((line, ""));
-            add(name.to_string(), href);
-        }
+    for line in bookmarks.lines() {
+        let (href, name) = line.split_once(' ').unwrap_or((line, ""));
+        add(name.to_string(), href);
     }
     out.sort_by(|a, b| rf_core::sort::natural_cmp(&a.0, &b.0));
     out
@@ -187,6 +193,18 @@ mod tests {
         assert_eq!(b[1], ("smb://nas/media".to_string(), "Films & TV".to_string()));
         // only network ones become shortcuts
         assert!(crate::remote::to_url(&b[0].0).is_none() && crate::remote::to_url(&b[2].0).is_none());
+    }
+
+    #[test]
+    fn kdeconnect_bookmarks_stay_out_of_network() {
+        // KDE puts a paired device's bookmark in user-places.xbel too; it belongs to the
+        // sidebar's KDE Connect section, so it must not become a Network shortcut
+        let xbel = r#"<xbel><bookmark href="smb://nas/media"><title>Films</title></bookmark>
+            <bookmark href="kdeconnect://b0d81c3c6b914a0593a81c6e59161a8e/"><title>HONOR 400</title></bookmark></xbel>"#;
+        let s = super::shortcuts_from(xbel, "kdeconnect://b0d81c3c6b914a0593a81c6e59161a8e HONOR 400\nsmb://nas/photos Photos\n");
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0], ("Films".to_string(), std::path::PathBuf::from("smb://nas/media")));
+        assert_eq!(s[1], ("Photos".to_string(), std::path::PathBuf::from("smb://nas/photos")));
     }
 
     #[test]

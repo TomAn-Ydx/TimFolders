@@ -1,4 +1,5 @@
-//! KDE Connect devices in the sidebar under Network (`Settings::kde_connect`): paired phones,
+//! KDE Connect devices in a section of their own in the sidebar, after Network
+//! (`Settings::kde_connect`): paired phones,
 //! tablets and computers from the session daemon, with offline or SFTP-less ones dimmed and a
 //! note saying why. Opening one mounts its SFTP folder through [`rf_linux::remote`] and browses
 //! it as an ordinary folder; its context menu unmounts, rings (with the Find My Phone plugin)

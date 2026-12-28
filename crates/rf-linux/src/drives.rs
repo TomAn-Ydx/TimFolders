@@ -157,6 +157,17 @@ fn space(p: &Path) -> Option<(u64, u64)> {
     Some((st.f_blocks as u64 * f, st.f_bavail as u64 * f))
 }
 
+/// Whether a mount is a KDE Connect device's own SFTP mount: kdeconnectd mounts it with
+/// sshfs as `kdeconnect@…`, at `/run/user/<uid>/<device-id>` (the place the rest of the app
+/// recognises a device folder by, see `remote::mount_url`). Such a mount is not a network
+/// share: the device has the sidebar's KDE Connect section of its own.
+fn is_kdeconnect_mount(point: &Path, src: &str) -> bool {
+    if src.starts_with("kdeconnect@") {
+        return true;
+    }
+    crate::remote::mount_url(point).is_some_and(|(u, _)| u.starts_with("kdeconnect://"))
+}
+
 /// Mounted filesystems worth showing: real disks, removable media and network shares (the
 /// root, /home, /boot… and anything under /run/media). Bind mounts and btrfs subvolumes of
 /// the same device show once. `statvfs` can stall on a dead network mount: call off the UI
@@ -167,6 +178,11 @@ pub fn list_drives() -> Vec<Drive> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for (point, fs, src) in mounts() {
+        // a KDE Connect device's mount belongs under the sidebar's KDE Connect section,
+        // not among the network shares
+        if is_kdeconnect_mount(&point, &src) {
+            continue;
+        }
         let (fs, src) = as_share(point.as_path(), fs, src, &fstab);
         let Some(kind) = kind_of(&fs, &src, &point) else { continue };
         // system plumbing mounts of the root disk — but a disk the user mounted under
@@ -458,6 +474,25 @@ mod tests {
         assert_eq!(super::as_share(std::path::Path::new("/proc/sys/fs/binfmt_misc"), "autofs".into(), "systemd-1".into(), &fstab).0, "autofs");
     }
 
+
+    #[test]
+    fn a_kdeconnect_device_mount_is_not_a_network_share() {
+        let id = "b0d81c3c6b914a0593a81c6e59161a8e";
+        let uid = unsafe { libc::getuid() };
+        let point_s = format!("/run/user/{uid}/{id}");
+        let point = Path::new(&point_s);
+        // kdeconnectd's own sshfs mount: the `kdeconnect@…` source gives it away…
+        assert!(super::is_kdeconnect_mount(point, "kdeconnect@192.168.1.125:/"));
+        // …and so does the place a device folder lives at
+        assert!(super::is_kdeconnect_mount(point, "anything"));
+        // an ordinary sshfs share or fstab mount elsewhere is still listed
+        assert!(!super::is_kdeconnect_mount(Path::new("/mnt/box"), "me@box:/home"));
+        assert!(!super::is_kdeconnect_mount(Path::new("/mnt/media"), "//10.0.0.9/media"));
+        // a kio-fuse or gvfs mount is a network place of its own, not a device
+        let kio_s = format!("/run/user/{uid}/kio-fuse-5000/smb/nas");
+        let kio = Path::new(&kio_s);
+        assert!(!super::is_kdeconnect_mount(kio, "fuse.kio-fuse"));
+    }
 
     /// The system disk and the home folder read quickly; a FUSE network mount, if one is
     /// mounted here, does not.
