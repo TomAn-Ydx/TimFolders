@@ -65,7 +65,9 @@ pub fn ui_language_tag() -> Option<String> {
     let raw = std::env::var("LANGUAGE")
         .ok()
         .and_then(|l| l.split(':').next().map(str::to_string))
-        .or_else(|| ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok()))
+        .filter(|l| !l.is_empty())
+        // (an empty variable is as good as not set: LC_ALL="" must not hide LANG)
+        .or_else(|| ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())))
         .filter(|s| !s.is_empty() && s != "C" && s != "POSIX")?;
     // "tr_TR.UTF-8@euro" -> "tr-TR"
     let base = raw.split(['.', '@']).next()?;
