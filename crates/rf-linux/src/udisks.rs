@@ -18,6 +18,7 @@ const FS: &str = "org.freedesktop.UDisks2.Filesystem";
 const DRIVE: &str = "org.freedesktop.UDisks2.Drive";
 const ENCRYPTED: &str = "org.freedesktop.UDisks2.Encrypted";
 const LOOP: &str = "org.freedesktop.UDisks2.Loop";
+const PARTITION: &str = "org.freedesktop.UDisks2.Partition";
 
 /// A file system UDisks knows about.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,8 +39,13 @@ pub struct Volume {
     drive: Option<OwnedObjectPath>,
     /// The locked LUKS device this one is the unlocked view of.
     crypto_backing: Option<OwnedObjectPath>,
-    /// A loop device (a disk image).
+    /// A loop device (a disk image): the volume itself, its partition or its cleartext view.
     pub loop_dev: bool,
+    /// The loop device object (`…/block_devices/loop0`) this volume lives on, if any. It sits on
+    /// the parent device even when this volume is one of its partitions.
+    loop_object: Option<OwnedObjectPath>,
+    /// The image file the loop device was set up from (a disk image).
+    pub backing_file: Option<PathBuf>,
     /// A LUKS volume nobody has unlocked yet: mounting it needs its passphrase
     /// ([`unlock_and_mount`]). `fs` is `crypto_LUKS`.
     pub locked: bool,
@@ -140,17 +146,49 @@ pub fn volumes() -> anyhow::Result<Vec<Volume>> {
     let iface = |o: &OwnedObjectPath, i: &str| -> Option<&Props> {
         objects.get(o)?.iter().find(|(n, _)| n.as_str() == i).map(|(_, p)| p)
     };
+    // loop devices (disk images): object → (block device, backing image)
+    let mut loops: HashMap<OwnedObjectPath, (PathBuf, PathBuf)> = HashMap::new();
+    for (path, ifaces) in &objects {
+        let get = |i: &str| ifaces.iter().find(|(n, _)| n.as_str() == i).map(|(_, p)| p);
+        let (Some(block), Some(lp)) = (get(BLOCK), get(LOOP)) else { continue };
+        let Some(device) = prop(block, "Device").and_then(bytes_path) else { continue };
+        let backing = prop(lp, "BackingFile").and_then(bytes_path).unwrap_or_default();
+        loops.insert(path.clone(), (device, backing));
+    }
     let mut out = Vec::new();
     for (path, ifaces) in &objects {
         let get = |i: &str| ifaces.iter().find(|(n, _)| n.as_str() == i).map(|(_, p)| p);
+        // the loop device behind a volume: itself, its partition's table, its backing device,
+        // or the loop whose device name it extends (a partition of a loop device)
+        let loop_object_for = |device: &Path, backing: Option<&OwnedObjectPath>| -> Option<OwnedObjectPath> {
+            if get(LOOP).is_some() {
+                return Some(path.clone());
+            }
+            if let Some(t) = get(PARTITION).and_then(|p| obj(p, "Table"))
+                && loops.contains_key(&t)
+            {
+                return Some(t);
+            }
+            if let Some(b) = backing.filter(|b| loops.contains_key(*b)) {
+                return Some(b.clone());
+            }
+            loops.iter().find(|(_, (dev, _))| on_loop_device(dev, device)).map(|(o, _)| o.clone())
+        };
+        let backing_file_of = |lo: &Option<OwnedObjectPath>| {
+            lo.as_ref().and_then(|o| loops.get(o)).map(|(_, b)| b.clone()).filter(|b| !b.as_os_str().is_empty())
+        };
         // a locked LUKS volume: no file system to see until it's unlocked (an unlocked one
         // shows as its cleartext device, below)
         if let (Some(block), Some(enc), None) = (get(BLOCK), get(ENCRYPTED), get(FS)) {
             if obj(enc, "CleartextDevice").is_none_or(|c| c.as_str() == "/") {
                 let drive = obj(block, "Drive");
                 let drive_props = drive.as_ref().and_then(|d| iface(d, DRIVE));
+                let device = prop(block, "PreferredDevice").and_then(bytes_path).or_else(|| prop(block, "Device").and_then(bytes_path)).unwrap_or_default();
+                let loop_object = loop_object_for(&device, None);
+                let backing_file = backing_file_of(&loop_object);
+                let loop_dev = loop_object.is_some();
                 out.push(Volume {
-                    device: prop(block, "PreferredDevice").and_then(bytes_path).or_else(|| prop(block, "Device").and_then(bytes_path)).unwrap_or_default(),
+                    device,
                     label: s(block, "IdLabel"),
                     fs: s(block, "IdType"),
                     size: u(block, "Size"),
@@ -161,7 +199,9 @@ pub fn volumes() -> anyhow::Result<Vec<Volume>> {
                     object: path.clone(),
                     drive,
                     crypto_backing: None,
-                    loop_dev: get(LOOP).is_some(),
+                    loop_dev,
+                    loop_object,
+                    backing_file,
                     locked: true,
                 });
             }
@@ -183,7 +223,9 @@ pub fn volumes() -> anyhow::Result<Vec<Volume>> {
             label = s(block, "HintName");
         }
         // an unlocked LUKS disk image: the image is its backing device's loop
-        let loop_dev = get(LOOP).is_some() || backing.as_ref().is_some_and(|bk| iface(bk, LOOP).is_some());
+        let loop_object = loop_object_for(&device, backing.as_ref());
+        let backing_file = backing_file_of(&loop_object);
+        let loop_dev = loop_object.is_some();
         out.push(Volume {
             device,
             label,
@@ -197,11 +239,22 @@ pub fn volumes() -> anyhow::Result<Vec<Volume>> {
             drive,
             crypto_backing: backing,
             loop_dev,
+            loop_object,
+            backing_file,
             locked: false,
         });
     }
     out.sort_by(|a, b| a.device.cmp(&b.device));
     Ok(out)
+}
+
+/// Whether `device` is the loop device itself or a partition of it (`/dev/loop0`, `/dev/loop0p1`).
+fn on_loop_device(loop_dev: &Path, device: &Path) -> bool {
+    let (Some(l), Some(d)) = (loop_dev.to_str(), device.to_str()) else { return false };
+    d == l
+        || d.strip_prefix(l)
+            .and_then(|rest| rest.strip_prefix('p'))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
 }
 
 /// File systems worth offering to mount: not mounted, not hidden by UDisks. Empty when UDisks
@@ -258,8 +311,51 @@ pub fn mount(device: &Path) -> anyhow::Result<PathBuf> {
         return Err(NeedsPassphrase.into());
     }
     let c = conn()?;
-    let r: String = proxy(&c, &v.object, FS)?.call("Mount", &(no_options(),)).map_err(|e| explain(e, device))?;
-    Ok(PathBuf::from(r))
+    mount_object(&c, &v.object, device)
+}
+
+/// Where the kernel has `device` mounted (`/proc/self/mountinfo`), if anywhere.
+fn kernel_mount_point(device: &Path) -> Option<PathBuf> {
+    let canon = std::fs::canonicalize(device).unwrap_or_else(|_| device.to_path_buf());
+    crate::drives::mounts().into_iter().find_map(|(point, _, src)| {
+        let src = PathBuf::from(src);
+        (src == device || std::fs::canonicalize(&src).is_ok_and(|s| s == canon)).then_some(point)
+    })
+}
+
+/// Whether UDisks refused the mount because some other mount already got there first.
+fn is_already_mounted(e: &zbus::Error) -> bool {
+    match e {
+        zbus::Error::MethodError(name, msg, _) => {
+            name.as_str() == "org.freedesktop.UDisks2.Error.AlreadyMounted"
+                || msg.as_deref().is_some_and(|m| m.to_ascii_lowercase().contains("already mounted"))
+        }
+        _ => false,
+    }
+}
+
+/// The mount point UDisks named in an `AlreadyMounted` message:
+/// "Device /dev/loop0p1 is already mounted at `/run/media/me/LABEL'."
+fn mount_point_in_error(e: &zbus::Error) -> Option<PathBuf> {
+    let zbus::Error::MethodError(_, Some(msg), _) = e else { return None };
+    let start = msg.find('`')? + 1;
+    let rest = &msg[start..];
+    let end = rest.find(['\'', '`'])? + start;
+    (end > start).then(|| PathBuf::from(&msg[start..end]))
+}
+
+/// Mounts the file system behind `object`; when it is already mounted (the desktop's
+/// automounter, another click, a second mount of the same image) returns where instead of
+/// reporting an error.
+fn mount_object(c: &Connection, object: &OwnedObjectPath, device: &Path) -> anyhow::Result<PathBuf> {
+    let r: Result<String, zbus::Error> = proxy(c, object, FS)?.call("Mount", &(no_options(),));
+    match r {
+        Ok(p) => Ok(PathBuf::from(p)),
+        Err(e) if is_already_mounted(&e) => {
+            kernel_mount_point(device).or_else(|| mount_point_in_error(&e)).ok_or_else(|| explain(e, device))
+        }
+        Err(e) => Err(explain(e, device)),
+    }
 }
 
 /// Whether `path` looks like a disk image UDisks can attach (an ISO, IMG or raw image).
@@ -268,15 +364,54 @@ pub fn is_disk_image(path: &Path) -> bool {
     matches!(ext.as_str(), "iso" | "img" | "raw")
 }
 
+/// Mounts the usable file systems among `usable` and returns where the first one is.
+fn mount_usable(usable: &[&Volume], image: &Path) -> anyhow::Result<PathBuf> {
+    let mut first = None;
+    let mut err = None;
+    for v in usable {
+        match mount(&v.device) {
+            Ok(p) => first = first.or(Some(p)),
+            Err(e) => err = err.or(Some(e)),
+        }
+    }
+    match (first, err) {
+        (Some(p), _) => Ok(p),
+        (None, Some(e)) => Err(e),
+        (None, None) => Err(anyhow!("{} has no file system rfiles can open.", image.display())),
+    }
+}
+
 /// Attaches the disk image at `image` read-only (a loop device, as GNOME's Disk Image Mounter
 /// does) and mounts the file systems in it; returns where the first one is. UDisks detaches the
-/// image again once they're all unmounted (Eject in the sidebar).
+/// image again once they're all unmounted (Unmount or Eject in the sidebar).
 pub fn mount_image(image: &Path) -> anyhow::Result<PathBuf> {
     let c = conn()?;
+    // already attached (by an earlier mount, or another app): reuse its loop device rather
+    // than attaching the same image a second time
+    let canon = std::fs::canonicalize(image).unwrap_or_else(|_| image.to_path_buf());
+    let existing: Vec<Volume> = volumes()?
+        .into_iter()
+        .filter(|v| v.backing_file.as_ref().is_some_and(|b| std::fs::canonicalize(b).unwrap_or_else(|_| b.clone()) == canon))
+        .collect();
+    if !existing.is_empty() {
+        if let Some(mounted) = existing.iter().find(|v| !v.mount_points.is_empty()) {
+            return Ok(mounted.mount_points[0].clone());
+        }
+        let usable: Vec<&Volume> = existing.iter().filter(|v| !v.ignore || v.locked).collect();
+        if !usable.is_empty() {
+            return mount_usable(&usable, image);
+        }
+        // a loop device with nothing worth mounting: let it go and set up afresh
+        if let Some(loop_obj) = existing.first().and_then(|v| v.loop_object.as_ref()) {
+            let _ = detach_loop_object(&c, loop_obj);
+        }
+    }
     let file = std::fs::File::open(image).with_context(|| image.display().to_string())?;
     let manager = Proxy::new(&c, DEST, "/org/freedesktop/UDisks2/Manager", "org.freedesktop.UDisks2.Manager")?;
     let mut opts = no_options();
     opts.insert("read-only", Value::Bool(true));
+    // the kernel clears the loop device itself once the last file system on it is unmounted
+    opts.insert("autoclear", Value::Bool(true));
     let dev: OwnedObjectPath = manager.call("LoopSetup", &(zbus::zvariant::Fd::from(&file), opts)).map_err(|e| explain(e, image))?;
     let block = proxy(&c, &dev, BLOCK)?;
     let device: Vec<u8> = block.get_property("Device").unwrap_or_default();
@@ -291,24 +426,12 @@ pub fn mount_image(image: &Path) -> anyhow::Result<PathBuf> {
         let found: Vec<Volume> = volumes()?.into_iter().filter(|v| ours(v) && (v.locked || !v.fs.is_empty())).collect();
         let usable: Vec<&Volume> = found.iter().filter(|v| !v.ignore || v.locked).collect();
         if !usable.is_empty() {
-            let mut first = None;
-            let mut err = None;
-            for v in usable {
-                match mount(&v.device) {
-                    Ok(p) => first = first.or(Some(p)),
-                    Err(e) => err = err.or(Some(e)),
-                }
-            }
-            return match (first, err) {
-                (Some(p), _) => Ok(p),
-                (None, Some(e)) => Err(e),
-                (None, None) => unreachable!(),
-            };
+            return mount_usable(&usable, image);
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     // nothing to mount: let the image go again
-    let _ = proxy(&c, &dev, LOOP).and_then(|p| Ok(p.call::<_, _, ()>("Delete", &(no_options(),))?));
+    let _ = detach_loop_object(&c, &dev);
     Err(anyhow!("{} has no file system rfiles can open.", image.display()))
 }
 
@@ -331,8 +454,7 @@ pub fn unlock_and_mount(device: &Path, passphrase: &str) -> anyhow::Result<PathB
             if let Some(p) = inner.mount_points.first() {
                 return Ok(p.clone());
             }
-            let r: String = proxy(&c, &inner.object, FS)?.call("Mount", &(no_options(),)).map_err(|e| explain(e, device))?;
-            return Ok(PathBuf::from(r));
+            return mount_object(&c, &inner.object, &inner.device);
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
@@ -388,11 +510,44 @@ pub fn unmount_device(device: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Deletes a loop device through UDisks, letting the image go.
+fn detach_loop_object(c: &Connection, loop_obj: &OwnedObjectPath) -> anyhow::Result<()> {
+    proxy(c, loop_obj, LOOP)?.call::<_, _, ()>("Delete", &(no_options(),))?;
+    Ok(())
+}
+
+/// Detaches the loop device holding `v` once nothing on it is mounted any more: a disk image is
+/// let go with its last file system instead of staying behind as an unmounted volume.
+fn detach_loop_if_unused(c: &Connection, v: &Volume) {
+    let Some(loop_obj) = &v.loop_object else { return };
+    let busy = volumes().ok().is_some_and(|all| all.iter().any(|o| o.loop_object.as_ref() == Some(loop_obj) && !o.mount_points.is_empty()));
+    if busy {
+        return;
+    }
+    if let Err(e) = detach_loop_object(c, loop_obj) {
+        // with autoclear the kernel may already have removed the loop device
+        log::debug!("detach loop {}: {e}", v.device.display());
+    }
+    // UDisks drops the object asynchronously after clearing the device: wait briefly so the
+    // sidebar's refresh right after unmount no longer sees the old volume
+    for _ in 0..20 {
+        let gone = volumes().ok().is_some_and(|all| !all.iter().any(|o| o.loop_object.as_ref() == Some(loop_obj)));
+        if gone {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// Unmounts the file system at `root` (the drive stays connected; it can be mounted again).
+/// A disk image's loop device is detached once nothing on it is mounted.
 pub fn unmount(root: &Path) -> anyhow::Result<()> {
     let all = volumes()?;
     let v = at(&all, root)?;
-    unmount_volume(&conn()?, &v)
+    let c = conn()?;
+    unmount_volume(&c, &v)?;
+    detach_loop_if_unused(&c, &v);
+    Ok(())
 }
 
 /// "Safely remove": unmounts every file system on the drive holding `root` (other
@@ -403,11 +558,14 @@ pub fn eject(root: &Path) -> anyhow::Result<()> {
     let v = at(&all, root)?;
     let c = conn()?;
     let Some(drive) = v.drive.clone() else {
-        unmount_volume(&c, &v)?;
-        if v.loop_dev {
-            // UDisks deletes a loop device it set up once unmounted (autoclear); others: ask
-            let image = v.crypto_backing.as_ref().unwrap_or(&v.object);
-            let _ = proxy(&c, image, LOOP).and_then(|p| Ok(p.call::<_, _, ()>("Delete", &(no_options(),))?));
+        // a disk image: unmount everything on its loop device, then detach it
+        if let Some(loop_obj) = v.loop_object.as_ref() {
+            for other in all.iter().filter(|o| o.loop_object.as_ref() == Some(loop_obj)) {
+                unmount_volume(&c, other)?;
+            }
+            detach_loop_if_unused(&c, &v);
+        } else {
+            unmount_volume(&c, &v)?;
         }
         return Ok(());
     };
@@ -463,6 +621,14 @@ mod tests {
     fn disk_images() {
         assert!(is_disk_image(Path::new("/x/Fedora.ISO")) && is_disk_image(Path::new("sd.img")) && is_disk_image(Path::new("a.raw")));
         assert!(!is_disk_image(Path::new("a.zip")) && !is_disk_image(Path::new("iso")));
+    }
+
+    #[test]
+    fn loop_device_partitions() {
+        assert!(on_loop_device(Path::new("/dev/loop0"), Path::new("/dev/loop0p1")));
+        assert!(on_loop_device(Path::new("/dev/loop10"), Path::new("/dev/loop10p2")));
+        assert!(!on_loop_device(Path::new("/dev/loop1"), Path::new("/dev/loop10p1")));
+        assert!(!on_loop_device(Path::new("/dev/loop0"), Path::new("/dev/sda1")));
     }
 
     #[test]

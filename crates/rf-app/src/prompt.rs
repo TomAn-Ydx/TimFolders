@@ -479,12 +479,17 @@ impl Render for DialogView {
             .id("dialog-layer")
             .absolute()
             .inset_0()
+            // modal: this layer swallows pointer hit-testing, so nothing behind the dialog
+            // gets hover, clicks or scroll while it is up
+            .occlude()
             .flex()
             .items_center()
             .justify_center()
             .bg(hsla(0., 0., 0., 0.35))
             .track_focus(&self.focus)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| match ev.keystroke.key.as_str() {
                 // a dialog with work running (a format) stays open until it reports back
                 "escape" if !this.busy => {

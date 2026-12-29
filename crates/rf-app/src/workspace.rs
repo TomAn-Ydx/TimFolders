@@ -4337,6 +4337,24 @@ impl Workspace {
         p: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.sidebar_item_with_tip(id, icon, themed, icon_color, label, target, active, extra, None, p, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sidebar_item_with_tip(
+        &self,
+        id: ElementId,
+        icon: L,
+        themed: Option<SideThemed>,
+        icon_color: Hsla,
+        label: String,
+        target: Location,
+        active: bool,
+        extra: Option<AnyElement>,
+        tip: Option<String>,
+        p: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let target2 = target.clone();
         let target3 = target.clone();
         let spring_to = target.clone();
@@ -4415,8 +4433,9 @@ impl Workspace {
         let kb_ringed = self.sidebar_kb_ring == Some(kb_ix);
         let a11y_label = label.clone();
         // the real path behind the label — what the tooltip says, where "Home", a pin or a
-        // drive's name stands in for it (the rail shows no label at all)
-        let tip = target.path().map(|p| p.display().to_string());
+        // drive's name stands in for it (the rail shows no label at all); a mounted disk image
+        // says the image file it came from instead
+        let tip = tip.or_else(|| target.path().map(|p| p.display().to_string()));
         h_flex()
             .id(id)
             // (a place the screen reader reads by its name, the open one selected)
@@ -4846,7 +4865,8 @@ impl Workspace {
                     .child(div().h_full().rounded_full().bg(if frac > 0.9 { p.danger } else { p.accent }).w(relative(frac)))
                     .into_any_element()
             });
-            let item = self.sidebar_item(("sb-drive", i).into(), places::drive_icon(&d), Some(SideThemed::Named(places::drive_theme(&d))), p.text_secondary, crate::places::drive_name(&d), loc, active, bar, p, cx);
+            let tip = d.image.as_ref().map(|p| p.display().to_string());
+            let item = self.sidebar_item_with_tip(("sb-drive", i).into(), places::drive_icon(&d), Some(SideThemed::Named(places::drive_theme(&d))), p.text_secondary, crate::places::drive_name(&d), loc, active, bar, tip, p, cx);
             // a mounted stick, card or disc: an eject button at the row's end ("safely remove")
             let ejectable = !rail && !places::unmounted(&d) && matches!(d.kind, rf_linux::DriveKind::Removable | rf_linux::DriveKind::Optical);
             let root = d.root.clone();

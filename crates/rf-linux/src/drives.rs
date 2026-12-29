@@ -27,6 +27,8 @@ pub struct Drive {
     pub total: u64,
     pub free: u64,
     pub fs: String,
+    /// Linux only: for a disk image (loop device), the image file it was mounted from.
+    pub image: Option<PathBuf>,
 }
 
 impl Drive {
@@ -196,12 +198,13 @@ pub fn list_drives() -> Vec<Drive> {
         }
         let (total, free) = if kind == DriveKind::Network { (0, 0) } else { space(&point).unwrap_or((0, 0)) };
         let label = if src.starts_with("/dev/") { labels.get(&canonical(&src)).cloned().unwrap_or_default() } else { String::new() };
-        out.push(Drive { root: point, letter: '\0', label, source: src, kind, total, free, fs });
+        let image = loop_backing_file(&src);
+        out.push(Drive { root: point, letter: '\0', label, source: src, kind, total, free, fs, image });
     }
     // the shares in fstab that aren't mounted (yet), where they will be
     for (point, src, fs) in &fstab {
         if seen.insert(src.clone()) {
-            out.push(Drive { root: point.clone(), letter: '\0', label: String::new(), source: src.clone(), kind: DriveKind::Network, total: 0, free: 0, fs: fs.clone() });
+            out.push(Drive { root: point.clone(), letter: '\0', label: String::new(), source: src.clone(), kind: DriveKind::Network, total: 0, free: 0, fs: fs.clone(), image: None });
         }
     }
     // shares last, in fstab's order (automounts come up in whatever order they're opened)
@@ -237,6 +240,16 @@ fn as_share(point: &Path, fs: String, src: String, fstab: &[(PathBuf, String, St
 
 fn canonical(dev: &str) -> PathBuf {
     std::fs::canonicalize(dev).unwrap_or_else(|_| PathBuf::from(dev))
+}
+
+/// The image file behind a mounted loop device (`/dev/loop0`, `/dev/loop0p1`), from sysfs.
+fn loop_backing_file(source: &str) -> Option<PathBuf> {
+    if !source.starts_with("/dev/loop") {
+        return None;
+    }
+    let backing = std::fs::read_to_string(disk_sysfs(source)?.join("loop/backing_file")).ok()?;
+    let backing = backing.trim_end_matches('\n');
+    (!backing.is_empty()).then(|| PathBuf::from(backing))
 }
 
 /// File system labels by device (`/dev/sdb1` → "KINGSTON"), from udev's `/dev/disk/by-label`.
@@ -294,7 +307,8 @@ pub fn unmounted_drives() -> Vec<Drive> {
                 DriveKind::Fixed
             };
             let source = v.device.to_string_lossy().into_owned();
-            Drive { root: v.device, letter: '\0', label: v.label, source, kind, total: v.size, free: 0, fs: v.fs }
+            let image = v.backing_file;
+            Drive { root: v.device, letter: '\0', label: v.label, source, kind, total: v.size, free: 0, fs: v.fs, image }
         })
         .collect()
 }

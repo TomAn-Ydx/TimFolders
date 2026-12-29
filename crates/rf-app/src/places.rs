@@ -754,6 +754,7 @@ mod tests {
             total: 0,
             free: 0,
             fs: String::new(),
+            image: None,
         }
     }
 
