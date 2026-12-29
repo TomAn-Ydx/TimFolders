@@ -1754,15 +1754,15 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 .collect()
         }),
     ));
-    v.push(link_row(p, "open-themes", L::FolderOpen, t!("Open the themes folder"), None, |_, _| {
-        if let Some(d) = crate::themes::dir() {
-            let _ = std::fs::create_dir_all(&d);
-            std::thread::spawn(move || {
-                if let Err(e) = rf_linux::shell::open(&d) {
-                    log::warn!("themes folder: {e:#}");
-                }
-            });
-        }
+    v.push(link_row(p, "open-themes", L::FolderOpen, t!("Open the themes folder"), None, |_, cx| {
+        let Some(d) = crate::themes::dir() else { return };
+        let _ = std::fs::create_dir_all(&d);
+        let msg = d.to_string_lossy().into_owned();
+        // the themes folder is rfiles' own browseable place: a tab in the running window,
+        // as quick search opens folders. Deferred for the same reason as there: the click
+        // is being dispatched on this very window, and a window on the update stack cannot
+        // be updated until the frame ends (route_ipc would fail and open a new window).
+        cx.defer(move |cx| crate::workspace::route_ipc(msg, cx));
     }));
     if !s.theme_folder.is_empty() {
         v.push(link_row(p, "reload-theme", L::RefreshCw, t!("Read the theme folder again"), Some(t!("After changing its files")), |_, cx| {
