@@ -4,7 +4,7 @@
 use crate::t;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
@@ -44,6 +44,8 @@ pub enum CardLogo {
 pub struct OpState {
     id: u64,
     title: String,
+    /// The card's tooltip: the full path of the one item this card is about, if any.
+    tip: Option<String>,
     total: u32,
     done: u32,
     current: Option<String>,
@@ -51,6 +53,12 @@ pub struct OpState {
     /// The logo a transfer card wears; `None` keeps the phase glyph.
     logo: Option<CardLogo>,
     cancel: Arc<AtomicBool>,
+    /// The user pressed Cancel on this card (or its group), not a dialog closing or a worker
+    /// giving up: only then is the card's cancellation "Cancelled by User".
+    cancelled_by_user: bool,
+    /// The undo stack entry this completed operation recorded; while it is still there the
+    /// card's Details chevron is an Undo button.
+    undo_id: Option<u64>,
     /// Our copy engine waits while set (the shell engine ignores it).
     paused: Arc<AtomicBool>,
     started: Instant,
@@ -60,6 +68,8 @@ pub struct OpState {
     /// The top-level source this card follows, when a transfer shows one card per source;
     /// `None`: the whole operation is this one card.
     src: Option<std::path::PathBuf>,
+    /// The group this card is a sub-task of, when several sources were transferred at once.
+    group: Option<u64>,
     /// A move's card (the "Move Pending" wording).
     moving: bool,
     /// The source's last tick settled every item of it, and whether they all made it.
@@ -79,8 +89,45 @@ pub struct OpState {
     expanded: bool,
 }
 
+/// A batch operation shown as an expandable folder-like group: the top-level row follows the
+/// whole while its child cards are the individual tasks started with it.
+pub struct OpGroup {
+    id: u64,
+    title: String,
+    /// The destination (or other whole-operation hint) shown when hovering the group title.
+    tip: Option<String>,
+    /// The cards under this group, in creation order.
+    children: Vec<u64>,
+    moving: bool,
+    /// The group's sub-tasks are visible under the top-level row.
+    expanded: bool,
+    /// The user pressed Cancel on this group and the operation did not finish as done.
+    user_cancelled: bool,
+    /// The undo stack entry of the whole completed operation.
+    undo_id: Option<u64>,
+    started: Instant,
+}
+
+/// Where a worker leaves the undo entry id it recorded, for the card to read once the work
+/// finishes (0 = none).
+pub(crate) type UndoSlot = Arc<AtomicU64>;
+
+pub(crate) fn new_undo_slot() -> UndoSlot {
+    Arc::new(AtomicU64::new(0))
+}
+
+pub(crate) fn set_undo_slot(slot: &UndoSlot, id: u64) {
+    slot.store(id, Ordering::Relaxed);
+}
+
+fn read_undo_slot(slot: &Option<UndoSlot>) -> Option<u64> {
+    let id = slot.as_ref().map_or(0, |s| s.load(Ordering::Relaxed));
+    (id != 0).then_some(id)
+}
+
 pub struct Ops {
     ops: Vec<OpState>,
+    groups: Vec<OpGroup>,
     next: u64,
     pub open: bool,
     /// A failure the user has not looked at yet (the button turns red until opened).
@@ -168,7 +215,7 @@ enum Ev {
 
 impl Ops {
     pub fn new(_: &mut Context<Self>) -> Self {
-        Self { ops: Vec::new(), next: 1, open: false, unseen_failure: false, owner: None, in_window: false, auto_closed: None, scroll: ScrollHandle::new() }
+        Self { ops: Vec::new(), groups: Vec::new(), next: 1, open: false, unseen_failure: false, owner: None, in_window: false, auto_closed: None, scroll: ScrollHandle::new() }
     }
 
     pub fn toggle(&mut self, owner: AnyWindowHandle, cx: &mut Context<Self>) {
@@ -198,8 +245,119 @@ impl Ops {
 
     fn clear_finished(&mut self, cx: &mut Context<Self>) {
         self.ops.retain(|o| matches!(o.phase, OpPhase::Running | OpPhase::Pending));
+        let alive: std::collections::HashSet<u64> = self.ops.iter().map(|o| o.id).collect();
+        for g in &mut self.groups {
+            g.children.retain(|id| alive.contains(id));
+        }
+        self.groups.retain(|g| !g.children.is_empty());
         self.unseen_failure = false;
         cx.notify();
+    }
+
+    /// Drops the oldest finished top-level entries (a whole group with its cards) past `HISTORY`.
+    fn trim_history(&mut self) {
+        loop {
+            let top = self.ops.iter().filter(|o| o.group.is_none()).count() + self.groups.iter().filter(|g| !g.children.is_empty()).count();
+            if top <= HISTORY {
+                return;
+            }
+            let mut victim: Option<(u64, bool)> = None;
+            for o in &self.ops {
+                if o.group.is_none() && !matches!(o.phase, OpPhase::Running | OpPhase::Pending) && victim.is_none_or(|(id, _)| o.id < id) {
+                    victim = Some((o.id, false));
+                }
+            }
+            for g in &self.groups {
+                if g.children.is_empty() {
+                    continue;
+                }
+                let finished = g.children.iter().all(|id| {
+                    self.ops.iter().find(|o| o.id == *id).is_none_or(|o| !matches!(o.phase, OpPhase::Running | OpPhase::Pending))
+                });
+                if finished && victim.is_none_or(|(id, _)| g.id < id) {
+                    victim = Some((g.id, true));
+                }
+            }
+            let Some((id, is_group)) = victim else { return };
+            if is_group {
+                self.remove_group(id);
+            } else {
+                self.remove_op(id);
+            }
+        }
+    }
+
+    fn remove_op(&mut self, id: u64) {
+        let gid = self.ops.iter().find(|o| o.id == id).and_then(|o| o.group);
+        if let Some(gid) = gid {
+            if let Some(g) = self.groups.iter_mut().find(|g| g.id == gid) {
+                g.children.retain(|c| *c != id);
+            }
+            self.groups.retain(|g| !g.children.is_empty());
+        }
+        self.ops.retain(|o| o.id != id);
+    }
+
+    fn remove_group(&mut self, id: u64) {
+        let Some(g) = self.groups.iter().find(|g| g.id == id) else { return };
+        let children = g.children.clone();
+        self.ops.retain(|o| !children.contains(&o.id));
+        self.groups.retain(|g| g.id != id);
+    }
+
+    fn cancel_group(&mut self, id: u64) {
+        let Some(g) = self.groups.iter_mut().find(|g| g.id == id) else { return };
+        let children = g.children.clone();
+        g.user_cancelled = true;
+        for op in self
+            .ops
+            .iter_mut()
+            .filter(|o| children.contains(&o.id) && matches!(o.phase, OpPhase::Running | OpPhase::Pending))
+        {
+            op.cancel.store(true, Ordering::Relaxed);
+            op.cancelled_by_user = true;
+        }
+    }
+
+    fn cancel_op(&mut self, id: u64) {
+        let group = self.ops.iter().find(|o| o.id == id).and_then(|o| o.group);
+        if let Some(gid) = group {
+            self.cancel_group(gid);
+            return;
+        }
+        if let Some(op) = self.ops.iter_mut().find(|o| o.id == id) {
+            op.cancel.store(true, Ordering::Relaxed);
+            if matches!(op.phase, OpPhase::Running | OpPhase::Pending) {
+                op.cancelled_by_user = true;
+            }
+        }
+    }
+
+    fn toggle_group_pause(&mut self, id: u64) {
+        let Some(g) = self.groups.iter().find(|g| g.id == id) else { return };
+        let children = g.children.clone();
+        let active: Vec<&OpState> = self
+            .ops
+            .iter()
+            .filter(|o| children.contains(&o.id) && matches!(o.phase, OpPhase::Running | OpPhase::Pending))
+            .collect();
+        if active.is_empty() {
+            return;
+        }
+        let target = !active.iter().all(|o| o.paused.load(Ordering::Relaxed));
+        for op in self
+            .ops
+            .iter_mut()
+            .filter(|o| children.contains(&o.id) && matches!(o.phase, OpPhase::Running | OpPhase::Pending))
+        {
+            op.paused.store(target, Ordering::Relaxed);
+        }
+    }
+
+    fn toggle_group_expanded(&mut self, id: u64) {
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
+            g.expanded = !g.expanded;
+        }
     }
 
     /// Title, outcome and duration of an operation (for the "finished" notification).
@@ -284,12 +442,29 @@ pub fn start_with(
     work: impl FnOnce(Arc<Tracker>) -> anyhow::Result<bool> + Send + 'static,
     on_done: Option<OnDone>,
 ) {
-    start_with_logo(cx, title, work, on_done, None)
+    start_with_logo(cx, title, work, on_done, None, None)
 }
 
-/// Like [`start`], but the card wears the given logo.
-pub fn start_logo(cx: &mut App, title: String, logo: CardLogo, work: impl FnOnce(Arc<Tracker>) -> anyhow::Result<bool> + Send + 'static) {
-    start_with_logo(cx, title, work, None, Some(logo))
+/// Like [`start_with`], with a tooltip on the card's title (an item's path or a list of names).
+pub fn start_with_tip(
+    cx: &mut App,
+    title: String,
+    tip: Option<String>,
+    work: impl FnOnce(Arc<Tracker>) -> anyhow::Result<bool> + Send + 'static,
+    on_done: Option<OnDone>,
+) {
+    start_with_logo(cx, title, work, on_done, None, tip)
+}
+
+/// Like [`start`], but the card wears the given logo and a tooltip on its title.
+pub fn start_logo_tip(
+    cx: &mut App,
+    title: String,
+    logo: CardLogo,
+    tip: Option<String>,
+    work: impl FnOnce(Arc<Tracker>) -> anyhow::Result<bool> + Send + 'static,
+) {
+    start_with_logo(cx, title, work, None, Some(logo), tip)
 }
 
 /// Like [`start_with`], but the card wears the logo of its kind of work.
@@ -299,6 +474,30 @@ pub fn start_with_logo(
     work: impl FnOnce(Arc<Tracker>) -> anyhow::Result<bool> + Send + 'static,
     on_done: Option<OnDone>,
     logo: Option<CardLogo>,
+    tip: Option<String>,
+) {
+    start_with_logo_undo(cx, title, work, on_done, logo, tip, None);
+}
+
+pub(crate) fn start_recorded(
+    cx: &mut App,
+    title: String,
+    tip: Option<String>,
+    undo: UndoSlot,
+    work: impl FnOnce(Arc<Tracker>) -> anyhow::Result<bool> + Send + 'static,
+    on_done: Option<OnDone>,
+) {
+    start_with_logo_undo(cx, title, work, on_done, None, tip, Some(undo));
+}
+
+fn start_with_logo_undo(
+    cx: &mut App,
+    title: String,
+    work: impl FnOnce(Arc<Tracker>) -> anyhow::Result<bool> + Send + 'static,
+    on_done: Option<OnDone>,
+    logo: Option<CardLogo>,
+    tip: Option<String>,
+    undo: Option<UndoSlot>,
 ) {
     let Some(entity) = cx.try_global::<OpsGlobal>().map(|g| g.0.clone()) else { return };
     let cancel = Arc::new(AtomicBool::new(false));
@@ -312,15 +511,19 @@ pub fn start_with_logo(
         ops.ops.push(OpState {
             id,
             title,
+            tip,
             total: 0,
             done: 0,
             current: None,
             phase: OpPhase::Running,
             cancel: cancel.clone(),
+            cancelled_by_user: false,
+            undo_id: None,
             paused: paused.clone(),
             started: Instant::now(),
             ended_at: None,
             src: None,
+            group: None,
             moving: false,
             ended: false,
             ended_ok: false,
@@ -418,6 +621,9 @@ pub fn start_with_logo(
                                 };
                                 op.ended_at = Some(Instant::now());
                                 op.done = op.total;
+                                if matches!(op.phase, OpPhase::Done) {
+                                    op.undo_id = read_undo_slot(&undo);
+                                }
                             }
                         }
                     }
@@ -427,10 +633,7 @@ pub fn start_with_logo(
                         ops.unseen_failure = true;
                     }
                     // keep a bounded history of finished operations (oldest finished go first)
-                    while ops.ops.len() > HISTORY {
-                        let Some(ix) = ops.ops.iter().position(|o| !matches!(o.phase, OpPhase::Running | OpPhase::Pending)) else { break };
-                        ops.ops.remove(ix);
-                    }
+                    ops.trim_history();
                 }
                 cx.notify();
             });
@@ -456,6 +659,18 @@ pub fn start_with_logo(
         if let Some(done) = on_done {
             let _ = cx.update(|cx| done(ok, cx));
         }
+        // an undo entry recorded by `on_done` (after the result was reported) still belongs
+        // to a completed card
+        if let Some(uid) = read_undo_slot(&undo) {
+            let _ = entity.update(cx, |ops, cx| {
+                if let Some(op) = ops.ops.iter_mut().find(|o| o.id == id) {
+                    if op.phase == OpPhase::Done && op.undo_id != Some(uid) {
+                        op.undo_id = Some(uid);
+                        cx.notify();
+                    }
+                }
+            });
+        }
     })
     .detach();
 }
@@ -467,10 +682,12 @@ pub fn start_with_logo(
 fn start_group(
     cx: &mut App,
     notify: String,
+    tip: Option<String>,
     cards: Vec<(String, std::path::PathBuf)>,
     moving: bool,
     work: impl FnOnce(Arc<Tracker>) -> anyhow::Result<bool> + Send + 'static,
     on_done: Option<OnDone>,
+    undo: Option<UndoSlot>,
 ) {
     let Some(entity) = cx.try_global::<OpsGlobal>().map(|g| g.0.clone()) else { return };
     let cancel = Arc::new(AtomicBool::new(false));
@@ -479,27 +696,36 @@ fn start_group(
     // questions about the operation go to the window it was started from
     let origin = cx.active_window();
     let (tx, mut rx) = mpsc::unbounded::<Ev>();
-    let ids: Vec<u64> = entity.update(cx, |ops, cx| {
+    let started = Instant::now();
+    let group_title = notify.clone();
+    let (group_id, ids): (u64, Vec<u64>) = entity.update(cx, |ops, cx| {
+        let group_id = ops.next;
+        ops.next += 1;
         let mut ids = Vec::new();
         for (title, src) in cards {
             let paused = Arc::new(AtomicBool::new(false));
             src_pause.push((src.clone(), paused.clone()));
             let is_dir = src.symlink_metadata().map(|m| m.is_dir()).unwrap_or(false);
+            let tip = Some(src.display().to_string());
             let id = ops.next;
             ops.next += 1;
             ids.push(id);
             ops.ops.push(OpState {
                 id,
                 title,
+                tip,
                 total: 0,
                 done: 0,
                 current: None,
                 phase: OpPhase::Pending,
                 cancel: cancel.clone(),
+                cancelled_by_user: false,
+                undo_id: None,
                 paused,
-                started: Instant::now(),
+                started,
                 ended_at: None,
                 src: Some(src),
+                group: Some(group_id),
                 moving,
                 ended: false,
                 ended_ok: false,
@@ -512,8 +738,9 @@ fn start_group(
                 expanded: false,
             });
         }
+        ops.groups.push(OpGroup { id: group_id, title: group_title, tip, children: ids.clone(), moving, expanded: false, user_cancelled: false, undo_id: None, started });
         cx.notify();
-        ids
+        (group_id, ids)
     });
 
     let ptx = tx.clone();
@@ -593,23 +820,7 @@ fn start_group(
                             finished = true;
                             ok = matches!(r, Ok(true));
                             for op in ops.ops.iter_mut().filter(|o| ids.contains(&o.id)) {
-                                op.phase = match &r {
-                                    Ok(true) => OpPhase::Done,
-                                    Ok(false) => {
-                                        if op.ended {
-                                            OpPhase::Done
-                                        } else {
-                                            OpPhase::Cancelled
-                                        }
-                                    }
-                                    Err(e) => {
-                                        if op.ended && op.ended_ok {
-                                            OpPhase::Done
-                                        } else {
-                                            OpPhase::Failed(e.clone())
-                                        }
-                                    }
-                                };
+                                op.phase = group_card_phase(&r, op.ended, op.ended_ok);
                                 // a card its source never settled on: the whole's end is its end
                                 op.ended_at.get_or_insert_with(Instant::now);
                                 if matches!(op.phase, OpPhase::Done) {
@@ -617,11 +828,29 @@ fn start_group(
                                     op.current = None;
                                 }
                             }
+                            if let Some(g) = ops.groups.iter_mut().find(|g| g.id == group_id) {
+                                // (cancel was clicked at the last moment, and the work finished anyway)
+                                if matches!(r, Ok(true)) {
+                                    g.user_cancelled = false;
+                                }
+                            }
+                            let user_cancelled = ops.groups.iter().find(|g| g.id == group_id).is_some_and(|g| g.user_cancelled);
+                            let completed = ops.ops.iter().filter(|o| ids.contains(&o.id)).all(|o| o.phase == OpPhase::Done);
+                            if completed && !user_cancelled {
+                                if let Some(uid) = read_undo_slot(&undo) {
+                                    for op in ops.ops.iter_mut().filter(|o| ids.contains(&o.id)) {
+                                        op.undo_id = Some(uid);
+                                    }
+                                    if let Some(g) = ops.groups.iter_mut().find(|g| g.id == group_id) {
+                                        g.undo_id = Some(uid);
+                                    }
+                                }
+                            }
                             // the notification's word for the whole: the result itself
                             final_phase = match &r {
                                 Ok(true) => OpPhase::Done,
                                 Ok(false) => {
-                                    if ops.ops.iter().filter(|o| ids.contains(&o.id)).all(|o| o.ended) {
+                                    if !user_cancelled && ops.ops.iter().filter(|o| ids.contains(&o.id)).all(|o| o.ended && o.ended_ok) {
                                         OpPhase::Done
                                     } else {
                                         OpPhase::Cancelled
@@ -633,10 +862,7 @@ fn start_group(
                                 ops.unseen_failure = true;
                             }
                             // keep a bounded history of finished cards (oldest finished go first)
-                            while ops.ops.len() > HISTORY {
-                                let Some(ix) = ops.ops.iter().position(|o| !matches!(o.phase, OpPhase::Running | OpPhase::Pending)) else { break };
-                                ops.ops.remove(ix);
-                            }
+                            ops.trim_history();
                         }
                     }
                 }
@@ -668,12 +894,55 @@ fn start_group(
         if let Some(done) = on_done {
             let _ = cx.update(|cx| done(ok, cx));
         }
+        // an undo entry recorded by `on_done` still belongs to a completed group
+        if let Some(uid) = read_undo_slot(&undo) {
+            let _ = entity.update(cx, |ops, cx| {
+                let completed = ops.ops.iter().filter(|o| ids.contains(&o.id)).all(|o| o.phase == OpPhase::Done)
+                    && ops.groups.iter().find(|g| g.id == group_id).is_some_and(|g| !g.user_cancelled);
+                if completed {
+                    let mut changed = false;
+                    for op in ops.ops.iter_mut().filter(|o| ids.contains(&o.id)) {
+                        if op.undo_id != Some(uid) {
+                            op.undo_id = Some(uid);
+                            changed = true;
+                        }
+                    }
+                    if let Some(g) = ops.groups.iter_mut().find(|g| g.id == group_id) {
+                        if g.undo_id != Some(uid) {
+                            g.undo_id = Some(uid);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        cx.notify();
+                    }
+                }
+            });
+        }
     })
     .detach();
 }
 
 fn short(p: &Path) -> String {
     rf_core::history::display_name(p)
+}
+
+/// What a card's title calls its items: the item's own name for a single one, otherwise the count.
+fn item_label(paths: &[std::path::PathBuf]) -> String {
+    match paths {
+        [one] => short(one),
+        _ => crate::i18n::items(paths.len()),
+    }
+}
+
+/// What hovering a card's title shows: the full path for one item, otherwise its items' names
+/// as a list.
+pub(crate) fn item_tip(paths: &[std::path::PathBuf]) -> Option<String> {
+    match paths {
+        [] => None,
+        [one] => Some(one.display().to_string()),
+        many => Some(crate::tc_confirm::listed(&crate::tc_confirm::item_names(many))),
+    }
 }
 
 /// Copy/move with progress in the Status Center.
@@ -710,7 +979,8 @@ fn transfer_inner(
         Transfer::Copy => t!("Copying"),
         Transfer::Move => t!("Moving"),
     };
-    let title = format!("{verb}: {} → {}", crate::i18n::items(sources.len()), short(&dest));
+    let title = format!("{verb}: {} → {}", item_label(&sources), short(&dest));
+    let tip = item_tip(&sources);
     let s = cx.global::<crate::settings::Settings>();
     let (fast, verify, limit) = (s.fast_file_ops, s.copy_verify.engine(), u64::from(s.copy_speed_limit) << 20);
     let arrived = Arc::new(std::sync::Mutex::new(Vec::<std::path::PathBuf>::new()));
@@ -733,6 +1003,8 @@ fn transfer_inner(
         .first()
         .map(|s| std::fs::symlink_metadata(s).map(|m| m.is_dir()).unwrap_or(false))
         .map(|dir| logo_for(kind == Transfer::Move, dir));
+    let undo_slot: Option<UndoSlot> = record.then(new_undo_slot);
+    let work_slot = undo_slot.clone();
     let work = move |t: Arc<Tracker>| {
         t.set_verify(verify);
         t.limit.store(limit, Ordering::Relaxed);
@@ -759,16 +1031,19 @@ fn transfer_inner(
         }
         *landed.lock().unwrap() = tops;
         if record && !pairs.is_empty() {
-            crate::undo::push(crate::undo::UndoOp::Transferred { kind, pairs });
+            let id = crate::undo::push(crate::undo::UndoOp::Transferred { kind, pairs });
+            if let Some(slot) = &work_slot {
+                set_undo_slot(slot, id);
+            }
         }
         r
     };
     if cards.is_empty() {
-        start_with_logo(cx, title, work, on_done, one_logo);
+        start_with_logo_undo(cx, title, work, on_done, one_logo, tip, undo_slot);
     } else {
         // one card per file: each follows its own progress, and the ones that have not started
         // yet wait as "Copy Pending" / "Move Pending" at 0 %
-        start_group(cx, title.clone(), cards, kind == Transfer::Move, work, on_done);
+        start_group(cx, title.clone(), tip, cards, kind == Transfer::Move, work, on_done, undo_slot);
     }
 }
 
@@ -835,12 +1110,13 @@ pub fn resume_job(cx: &mut App, job: rf_linux::fastcopy::Interrupted) {
         Transfer::Copy => t!("Copying"),
         Transfer::Move => t!("Moving"),
     };
-    let title = format!("{verb}: {} → {}", crate::i18n::items(job.sources.len()), short(&job.dest));
+    let title = format!("{verb}: {} → {}", item_label(&job.sources), short(&job.dest));
+    let tip = item_tip(&job.sources);
     let limit = u64::from(cx.global::<crate::settings::Settings>().copy_speed_limit) << 20;
-    start(cx, title, move |t| {
+    start_with_logo(cx, title, move |t| {
         t.limit.store(limit, Ordering::Relaxed);
         rf_linux::fastcopy::resume(&job.journal, t)
-    });
+    }, None, None, tip);
 }
 
 pub fn archive_progress_pub(t: &Tracker) -> impl FnMut(rf_archive::Progress) + '_ {
@@ -1025,13 +1301,14 @@ fn extract_now(cx: &mut App, archive: std::path::PathBuf, to: ExtractTo) {
             crate::workspace::route_ipc(dir.to_string_lossy().into_owned(), cx);
         }
     });
-    start_with_logo(cx, title, work, Some(done), Some(CardLogo::Archive));
+    start_with_logo(cx, title, work, Some(done), Some(CardLogo::Archive), None);
 }
 
 /// Creates an archive with options: a password, a 7z dictionary size, parts of a given size.
 pub fn compress_opts(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf, format: rf_archive::Format, level: u32, opts: rf_archive::CompressOptions) {
     let title = format!("{} {} → {}", t!("Compressing:"), crate::i18n::items(sources.len()), short(&dest));
-    start_logo(cx, title, CardLogo::Archive, move |t| {
+    let tip = item_tip(&sources);
+    start_logo_tip(cx, title, CardLogo::Archive, tip, move |t| {
         let cancel = t.cancel.clone();
         let mut prog = archive_progress(&t);
         match rf_archive::compress_with(&sources, &dest, format, level, &opts, &mut prog, &|| cancel.load(Ordering::Relaxed)) {
@@ -1045,7 +1322,8 @@ pub fn compress_opts(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std::
 /// RAR through WinRAR's Rar.exe (`level` 0…9).
 pub fn compress_rar(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf, level: u32, password: Option<String>) {
     let title = format!("{} {} → {}", t!("Compressing:"), crate::i18n::items(sources.len()), short(&dest));
-    start_logo(cx, title, CardLogo::Archive, move |t| {
+    let tip = item_tip(&sources);
+    start_logo_tip(cx, title, CardLogo::Archive, tip, move |t| {
         let cancel = t.cancel.clone();
         let mut prog = archive_progress(&t);
         match rf_archive::compress_rar(&sources, &dest, level, password.as_deref(), &mut prog, &|| cancel.load(Ordering::Relaxed)) {
@@ -1063,7 +1341,8 @@ pub fn compress(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std::path:
 /// `level`: 0 store … 9 smallest.
 pub fn compress_level(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf, format: rf_archive::Format, level: u32) {
     let title = format!("{} {} → {}", t!("Compressing:"), crate::i18n::items(sources.len()), short(&dest));
-    start_logo(cx, title, CardLogo::Archive, move |t| {
+    let tip = item_tip(&sources);
+    start_logo_tip(cx, title, CardLogo::Archive, tip, move |t| {
         let cancel = t.cancel.clone();
         let mut prog = archive_progress(&t);
         match rf_archive::compress(&sources, &dest, format, level, &mut prog, &|| cancel.load(Ordering::Relaxed)) {
@@ -1078,7 +1357,8 @@ pub fn compress_level(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std:
 /// the files that could not be converted are said at the end.
 pub fn convert_archives(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf_archive::Format) {
     let title = format!("{} {} → {}", t!("Converting:"), crate::i18n::items(sources.len()), format.extension());
-    start_logo(cx, title, CardLogo::Convert, move |t| {
+    let tip = item_tip(&sources);
+    start_logo_tip(cx, title, CardLogo::Convert, tip, move |t| {
         let cancel = t.cancel.clone();
         let mut failed: Vec<(String, String)> = Vec::new();
         let n = sources.len() as u64;
@@ -1136,7 +1416,8 @@ fn failures(outcomes: &[rf_linux::convert::Outcome], to: &str) -> Vec<(String, S
 /// number. The files run a few at a time; one that cannot be read is named when the work ends, and the others are still made.
 pub fn convert_pictures(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf_convert::PictureFormat, options: rf_convert::PictureOptions) {
     let title = format!("{} {} → {}", t!("Converting:"), crate::convert_documents::named(&sources), format.label());
-    start_logo(cx, title, CardLogo::Convert, move |t| {
+    let tip = item_tip(&sources);
+    start_logo_tip(cx, title, CardLogo::Convert, tip, move |t| {
         let progress = |done: u32, total: u32, name: &str| {
             (t.on_progress)(total, done, Some(name.to_string()));
             t.report_work(done as u64, total as u64, WorkUnit::Item);
@@ -1153,7 +1434,8 @@ pub fn convert_pictures(cx: &mut App, sources: Vec<std::path::PathBuf>, format: 
 /// Text files (plain text, Markdown, HTML) into one another, each beside itself.
 pub fn convert_texts(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf_convert::TextFormat) {
     let title = format!("{} {} → {}", t!("Converting:"), crate::convert_documents::named(&sources), format.label());
-    start_logo(cx, title, CardLogo::Convert, move |t| {
+    let tip = item_tip(&sources);
+    start_logo_tip(cx, title, CardLogo::Convert, tip, move |t| {
         let mut failed: Vec<(String, String)> = Vec::new();
         let n = sources.len() as u32;
         for (i, source) in sources.iter().enumerate() {
@@ -1178,7 +1460,8 @@ pub fn convert_texts(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf_
 /// (`convert_audio`), the bar moving with the time of the file in work. A cancel ends the helper and removes the half-written file.
 pub fn convert_audio(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf_convert::AudioFormat, options: rf_convert::AudioOptions) {
     let title = format!("{} {} → {}", t!("Converting:"), crate::convert_documents::named(&sources), format.label());
-    start_logo(cx, title, CardLogo::Convert, move |t| {
+    let tip = item_tip(&sources);
+    start_logo_tip(cx, title, CardLogo::Convert, tip, move |t| {
         let mut progress = |overall: f32, name: &str| {
             (t.on_progress)(1000, (overall.clamp(0.0, 1.0) * 1000.0) as u32, Some(name.to_string()));
             // (files done: the helper reports the whole's fraction, one file at a time)
@@ -1197,7 +1480,8 @@ pub fn convert_audio(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf_
 /// Tables (CSV, XLSX, ODS, JSON…) into one another, each beside itself, each in a helper process (`convert_table`).
 pub fn convert_tables(cx: &mut App, sources: Vec<std::path::PathBuf>, format: rf_convert::TableFormat, options: rf_convert::TableOptions) {
     let title = format!("{} {} → {}", t!("Converting:"), crate::convert_documents::named(&sources), format.label());
-    start_logo(cx, title, CardLogo::Convert, move |t| {
+    let tip = item_tip(&sources);
+    start_logo_tip(cx, title, CardLogo::Convert, tip, move |t| {
         let mut failed: Vec<(String, String)> = Vec::new();
         let n = sources.len() as u32;
         for (i, source) in sources.iter().enumerate() {
@@ -1227,13 +1511,17 @@ pub fn delete(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool) {
 }
 
 pub fn delete_ex(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, record: bool) {
+    let what = item_label(&paths);
     let title = if permanent {
-        format!("{} {}", t!("Permanently deleting:"), crate::i18n::items(paths.len()))
+        format!("{} {what}", t!("Permanently deleting:"))
     } else {
-        format!("{} {}", t!("Moving to Trash:"), crate::i18n::items(paths.len()))
+        format!("{} {what}", t!("Moving to Trash:"))
     };
+    let tip = item_tip(&paths);
     let fast = cx.global::<crate::settings::Settings>().fast_file_ops;
-    start_logo(cx, title, CardLogo::Delete, move |t| {
+    let undo_slot: UndoSlot = new_undo_slot();
+    let work_slot = undo_slot.clone();
+    start_with_logo_undo(cx, title, move |t| {
         // permanent: our parallel delete (the shell takes what it can't); recycle bin: the shell
         let r = if permanent && fast {
             rf_linux::fastdelete::delete_permanent(&paths, t.clone(), rf_linux::fastdelete::threads_for(&paths))
@@ -1242,10 +1530,11 @@ pub fn delete_ex(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, 
         };
         let pairs = t.results.lock().unwrap().clone();
         if record && !permanent && !pairs.is_empty() {
-            crate::undo::push(crate::undo::UndoOp::Recycled { pairs });
+            let id = crate::undo::push(crate::undo::UndoOp::Recycled { pairs });
+            set_undo_slot(&work_slot, id);
         }
         r
-    });
+    }, None, Some(CardLogo::Delete), tip, Some(undo_slot));
 }
 
 /// Puts the operations' progress on rfiles' taskbar / dock icon (when it changed by a tenth of
@@ -1368,11 +1657,35 @@ pub fn render_flyout(ops: &Entity<Ops>, p: &Palette, top: Pixels, cx: &App) -> O
     if !o.open || !o.in_window {
         return None;
     }
-    let any_finished = o.ops.iter().any(|x| !matches!(x.phase, OpPhase::Running | OpPhase::Pending));
+    let any_finished = o.ops.iter().any(|x| x.group.is_none() && !matches!(x.phase, OpPhase::Running | OpPhase::Pending))
+        || o.groups.iter().any(|g| {
+            !g.children.is_empty()
+                && g.children
+                    .iter()
+                    .all(|id| o.ops.iter().find(|x| x.id == *id).is_none_or(|x| !matches!(x.phase, OpPhase::Running | OpPhase::Pending)))
+        });
     let mut list = v_flex().gap_1();
-    // newest first
-    for op in o.ops.iter().rev() {
-        list = list.child(render_op(ops, op, p));
+    // newest first: standalone cards and group headers, each group owning its child cards
+    let mut entries: Vec<(u64, bool)> = Vec::new();
+    for op in &o.ops {
+        if op.group.is_none() {
+            entries.push((op.id, false));
+        }
+    }
+    for g in &o.groups {
+        if !g.children.is_empty() {
+            entries.push((g.id, true));
+        }
+    }
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    for (id, is_group) in entries {
+        if is_group {
+            if let Some(g) = o.groups.iter().find(|g| g.id == id) {
+                list = list.child(render_group(ops, o, g, p));
+            }
+        } else if let Some(op) = o.ops.iter().find(|x| x.id == id) {
+            list = list.child(render_op(ops, op, p));
+        }
     }
     // the heading's second line: how much runs, how fast right now, how long left —
     // the speed summed per unit, the ETA the slowest predictable card sets
@@ -1482,19 +1795,20 @@ pub fn render_flyout(ops: &Entity<Ops>, p: &Palette, top: Pixels, cx: &App) -> O
                             .child(
                                 div()
                                     .id("sc-clear")
-                                    .px_2()
-                                    .py_1()
+                                    .size(px(24.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .rounded(theme::RADIUS_SM)
-                                    .text_xs()
-                                    .border_1()
-                                    .border_color(p.border)
+                                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Clear")).build(w, cx))
                                     .when(!any_finished, |d| d.text_color(p.text_tertiary))
                                     .when(any_finished, |d| {
-                                        d.hover(|s| s.bg(p.hover))
+                                        d.text_color(p.text_secondary)
+                                            .hover(|s| s.bg(p.hover))
                                             .active(|s| s.bg(p.pressed))
                                             .on_click(move |_, _, cx| clear_e.update(cx, |o, cx| o.clear_finished(cx)))
                                     })
-                                    .child(t!("Clear completed")),
+                                    .child(Icon::new(L::Trash).size(px(14.))),
                             ),
                     )
                     .child(body),
@@ -1503,9 +1817,44 @@ pub fn render_flyout(ops: &Entity<Ops>, p: &Palette, top: Pixels, cx: &App) -> O
     )
 }
 
+fn card_logo(logo: Option<CardLogo>, fallback: L, color: gpui_kit::Hsla) -> AnyElement {
+    match logo {
+        Some(CardLogo::FileCopy) => Icon::new(L::Files).size(px(16.)).text_color(color).into_any_element(),
+        Some(CardLogo::DirCopy) => Icon::new(L::Folders).size(px(16.)).text_color(color).into_any_element(),
+        Some(CardLogo::FileMove) => move_logo(FILE_MOVE_SVG, color),
+        Some(CardLogo::DirMove) => move_logo(DIR_MOVE_SVG, color),
+        Some(CardLogo::Archive) => Icon::new(L::FileArchive).size(px(16.)).text_color(color).into_any_element(),
+        Some(CardLogo::Delete) => Icon::new(L::Trash).size(px(16.)).text_color(color).into_any_element(),
+        Some(CardLogo::Convert) => Icon::new(L::FilePen).size(px(16.)).text_color(color).into_any_element(),
+        None => Icon::new(fallback).size(px(16.)).text_color(color).into_any_element(),
+    }
+}
+
+/// An Undo icon button for a completed card or group whose recorded entry is still on the
+/// undo stack.
+fn undo_button(id: (&'static str, usize), ops: &Entity<Ops>, undo_id: u64, p: &Palette) -> AnyElement {
+    let ops_e = ops.clone();
+    div()
+        .id(id)
+        .size(px(24.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme::RADIUS_SM)
+        .text_color(p.text_secondary)
+        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Undo")).build(w, cx))
+        .hover(|s| s.bg(p.pressed))
+        .child(Icon::new(L::Undo2).size(px(14.)))
+        .on_click(move |_, _, cx| {
+            crate::undo::undo_entry(undo_id, cx);
+            ops_e.update(cx, |_, cx| cx.notify());
+        })
+        .into_any_element()
+}
+
 fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette) -> AnyElement {
     let frac = if op.total > 0 { op.done as f32 / op.total as f32 } else { 0.0 };
-    let cancel = op.cancel.clone();
     let pause = op.paused.clone();
     let is_paused = op.paused.load(Ordering::Relaxed);
     let pending = op.phase == OpPhase::Pending;
@@ -1538,26 +1887,28 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette) -> AnyElement {
             Some(end) => completed_in(end.duration_since(op.started).as_millis() as u64),
             None => t!("Completed").to_string(),
         }, p.accent, L::CircleCheck),
+        OpPhase::Cancelled if op.cancelled_by_user => {
+            let ms = op
+                .ended_at
+                .map_or_else(|| op.started.elapsed().as_millis() as u64, |end| end.saturating_duration_since(op.started).as_millis() as u64);
+            (cancelled_by_user_in(ms), p.danger, L::CircleSlash)
+        }
         OpPhase::Cancelled => (t!("Cancelled").to_string(), p.text_secondary, L::CircleSlash),
         OpPhase::Failed(e) => (format!("{} {}", t!("Error:"), crate::i18n::td(e)), p.danger, L::CircleAlert),
     };
     let can_details = !op.samples.is_empty();
+    let undo_id = if op.phase == OpPhase::Done {
+        op.undo_id.filter(|id| crate::undo::is_undoable(*id))
+    } else {
+        None
+    };
     let icon_color = match &op.phase {
         OpPhase::Running => p.accent,
         OpPhase::Done => gpui_kit::rgb(0x30D158).into(),
         _ => color,
     };
     // the card's logo: the kind of work at a glance; other operations keep their phase glyph
-    let logo_el: AnyElement = match op.logo {
-        Some(CardLogo::FileCopy) => Icon::new(L::Files).size(px(16.)).text_color(icon_color).into_any_element(),
-        Some(CardLogo::DirCopy) => Icon::new(L::Folders).size(px(16.)).text_color(icon_color).into_any_element(),
-        Some(CardLogo::FileMove) => move_logo(FILE_MOVE_SVG, icon_color),
-        Some(CardLogo::DirMove) => move_logo(DIR_MOVE_SVG, icon_color),
-        Some(CardLogo::Archive) => Icon::new(L::FileArchive).size(px(16.)).text_color(icon_color).into_any_element(),
-        Some(CardLogo::Delete) => Icon::new(L::Trash).size(px(16.)).text_color(icon_color).into_any_element(),
-        Some(CardLogo::Convert) => Icon::new(L::FilePen).size(px(16.)).text_color(icon_color).into_any_element(),
-        None => Icon::new(icon).size(px(16.)).text_color(icon_color).into_any_element(),
-    };
+    let logo_el = card_logo(op.logo, icon, icon_color);
     let row = h_flex()
         .id(("op", op.id as usize))
         .group("op")
@@ -1573,7 +1924,18 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette) -> AnyElement {
                 .flex_1()
                 .min_w_0()
                 .gap_1()
-                .child(div().text_sm().overflow_hidden().text_overflow(crate::theme::ellipsis()).whitespace_nowrap().child(op.title.clone()))
+                .child(
+                    div()
+                        .id(("op-title", op.id as usize))
+                        .text_sm()
+                        .overflow_hidden()
+                        .text_overflow(crate::theme::ellipsis())
+                        .whitespace_nowrap()
+                        .when_some(op.tip.clone(), |d, tip| {
+                            d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                        })
+                        .child(op.title.clone()),
+                )
                 .when(active, |d| {
                     d.child(
                         div()
@@ -1621,7 +1983,8 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette) -> AnyElement {
                     }),
             )
         })
-        .when(can_details, |d| {
+        .when_some(undo_id, |d, uid| d.child(undo_button(("op-undo", op.id as usize), ops, uid, p)))
+        .when(can_details && undo_id.is_none(), |d| {
             d.child(
                 div()
                     .id(("op-details", op.id as usize))
@@ -1667,19 +2030,264 @@ fn render_op(ops: &Entity<Ops>, op: &OpState, p: &Palette) -> AnyElement {
                 .hover(|s| s.bg(p.pressed))
                 .child(Icon::new(L::X).size(px(12.)))
                 .on_click(move |_, _, cx| {
-                    if active {
-                        cancel.store(true, Ordering::Relaxed);
-                    } else {
-                        ops_e.update(cx, |o, cx| {
-                            o.ops.retain(|x| x.id != op_id);
-                            cx.notify();
-                        })
-                    }
+                    ops_e.update(cx, |o, cx| {
+                        if active {
+                            o.cancel_op(op_id);
+                        } else {
+                            o.remove_op(op_id);
+                        }
+                        cx.notify();
+                    });
                 }),
         );
     let mut card = v_flex().child(row);
     if op.expanded && can_details {
         card = card.child(render_details(op, p));
+    }
+    card.into_any_element()
+}
+
+/// A group of cards started together (one per source): the top level shows the whole
+/// operation's title, progress, percentage and time left, with Pause/Cancel for all of its
+/// sub-tasks; the chevron expands the individual cards like a folder.
+fn render_group(ops: &Entity<Ops>, o: &Ops, group: &OpGroup, p: &Palette) -> AnyElement {
+    let children: Vec<&OpState> = group.children.iter().filter_map(|id| o.ops.iter().find(|op| op.id == *id)).collect();
+    if children.is_empty() {
+        return div().into_any_element();
+    }
+    let active_children: Vec<&OpState> = children
+        .iter()
+        .copied()
+        .filter(|op| matches!(op.phase, OpPhase::Running | OpPhase::Pending))
+        .collect();
+    let active = !active_children.is_empty();
+    let any_running = active_children.iter().any(|op| op.phase == OpPhase::Running);
+    let all_paused = active && active_children.iter().all(|op| op.paused.load(Ordering::Relaxed));
+
+    // The group's progress: byte-weighted when the cards know their bytes, otherwise the
+    // average of the cards' own fractions. The speed sums the cards that are actually working.
+    let mut bytes_total = 0u64;
+    let mut bytes_done = 0u64;
+    let mut frac_sum = 0.0f64;
+    let mut frac_n = 0usize;
+    let mut byte_speed = 0.0f64;
+    for c in &children {
+        let is_done = c.phase == OpPhase::Done;
+        if c.work_total > 0 {
+            bytes_total += c.work_total;
+            let done = if is_done { c.work_total } else { (c.last_work.max(0.0) as u64).min(c.work_total) };
+            bytes_done += done;
+            if c.phase == OpPhase::Running && !c.paused.load(Ordering::Relaxed) {
+                byte_speed += c.ema.unwrap_or(0.0);
+            }
+        } else if c.total > 0 {
+            frac_sum += if is_done { 1.0 } else { (c.done as f64 / c.total as f64).clamp(0.0, 1.0) };
+            frac_n += 1;
+        } else if is_done {
+            frac_sum += 1.0;
+            frac_n += 1;
+        }
+    }
+    let frac = if bytes_total > 0 {
+        (bytes_done as f64 / bytes_total as f64).clamp(0.0, 1.0) as f32
+    } else if frac_n > 0 {
+        (frac_sum / frac_n as f64) as f32
+    } else {
+        0.0
+    };
+    let elapsed = group.started.elapsed().as_secs_f32();
+    let eta = if active && frac > 0.03 && frac < 1.0 && elapsed > 1.5 {
+        if bytes_total > 0 && byte_speed > 0.0 {
+            let remaining = bytes_total.saturating_sub(bytes_done) as f64;
+            Some((remaining / byte_speed) as f32)
+        } else {
+            Some(elapsed * (1.0 - frac) / frac)
+        }
+    } else {
+        None
+    };
+    let pct_text = crate::i18n::pct(frac * 100.0);
+    let (status, color, icon) = if active {
+        if all_paused {
+            let text = if frac > 0.0 { format!("{pct_text} · {}", t!("Paused")) } else { t!("Paused").to_string() };
+            (text, p.text_secondary, L::Pause)
+        } else if !any_running {
+            ((if group.moving { t!("Move Pending") } else { t!("Copy Pending") }).to_string(), p.text_secondary, L::Clock)
+        } else {
+            let text = match eta {
+                Some(r) => format!("{pct_text} · {} {}", fmt_duration(r), t!("left")),
+                None => format!("{pct_text} · {} {}", elapsed as u64, t!("s")),
+            };
+            (text, p.text_secondary, L::LoaderCircle)
+        }
+    } else if let Some(e) = children.iter().find_map(|c| match &c.phase {
+        OpPhase::Failed(e) => Some(e),
+        _ => None,
+    }) {
+        (format!("{} {}", t!("Error:"), crate::i18n::td(e)), p.danger, L::CircleAlert)
+    } else if group.user_cancelled || (children.iter().any(|c| matches!(c.phase, OpPhase::Cancelled)) && children.iter().any(|c| !matches!(c.phase, OpPhase::Done))) {
+        if group.user_cancelled || children.iter().any(|c| matches!(c.phase, OpPhase::Cancelled) && c.cancelled_by_user) {
+            let end = children.iter().filter_map(|c| c.ended_at).max();
+            let ms = end.map_or_else(|| group.started.elapsed().as_millis() as u64, |end| end.saturating_duration_since(group.started).as_millis() as u64);
+            (cancelled_by_user_in(ms), p.danger, L::CircleSlash)
+        } else {
+            (t!("Cancelled").to_string(), p.text_secondary, L::CircleSlash)
+        }
+    } else {
+        let end = children.iter().filter_map(|c| c.ended_at).max();
+        let text = match end {
+            Some(end) => completed_in(end.saturating_duration_since(group.started).as_millis() as u64),
+            None => t!("Completed").to_string(),
+        };
+        (text, p.accent, L::CircleCheck)
+    };
+    let icon_color = if active {
+        p.accent
+    } else if !group.user_cancelled && children.iter().all(|c| c.phase == OpPhase::Done) {
+        gpui_kit::rgb(0x30D158).into()
+    } else {
+        color
+    };
+    let group_logo = children.iter().find_map(|c| c.logo);
+    let logo_el = card_logo(group_logo, icon, icon_color);
+    let expanded = group.expanded;
+    let gid = group.id;
+    let group_undo = group.undo_id.filter(|id| crate::undo::is_undoable(*id));
+    let (ops_toggle, ops_pause, ops_close) = (ops.clone(), ops.clone(), ops.clone());
+
+    let row = h_flex()
+        .id(("grp", gid as usize))
+        .gap_2()
+        .px_3()
+        .py_2()
+        .items_start()
+        .rounded(theme::RADIUS_SM)
+        .hover(|s| s.bg(p.hover))
+        .child(
+            div()
+                .id(("grp-toggle", gid as usize))
+                .size(px(20.))
+                .mt(px(1.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme::RADIUS_SM)
+                .text_color(p.text_secondary)
+                .hover(|s| s.bg(p.pressed))
+                .child(Icon::new(if expanded { L::ChevronDown } else { L::ChevronRight }).size(px(12.)))
+                .on_click(move |_, _, cx| {
+                    ops_toggle.update(cx, |o, cx| {
+                        o.toggle_group_expanded(gid);
+                        cx.notify();
+                    });
+                }),
+        )
+        .child(div().pt(px(2.)).child(logo_el))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(
+                    div()
+                        .id(("grp-title", gid as usize))
+                        .text_sm()
+                        .overflow_hidden()
+                        .text_overflow(crate::theme::ellipsis())
+                        .whitespace_nowrap()
+                        .when_some(group.tip.clone(), |d, tip| {
+                            d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                        })
+                        .child(group.title.clone()),
+                )
+                .when(active, |d| {
+                    let fill = if !any_running {
+                        0.0
+                    } else if bytes_total > 0 || frac_n > 0 {
+                        frac.max(0.02)
+                    } else {
+                        0.15
+                    };
+                    d.child(
+                        div()
+                            .h(px(3.))
+                            .w_full()
+                            .rounded_full()
+                            .bg(p.pressed)
+                            .child(div().h_full().rounded_full().bg(p.accent).w(relative(fill))),
+                    )
+                })
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(p.text_secondary)
+                        .child(div().text_color(color).child(status)),
+                ),
+        )
+        .when(active, |d| {
+            d.child(
+                div()
+                    .id(("grp-pause", gid as usize))
+                    .size(px(24.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme::RADIUS_SM)
+                    .text_color(p.text_secondary)
+                    .tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(if all_paused { t!("Resume") } else { t!("Pause") }).build(w, cx)
+                    })
+                    .hover(|s| s.bg(p.pressed))
+                    .child(Icon::new(if all_paused { L::Play } else { L::Pause }).size(px(12.)))
+                    .on_click(move |_, _, cx| {
+                        ops_pause.update(cx, |o, cx| {
+                            o.toggle_group_pause(gid);
+                            cx.notify();
+                        });
+                    }),
+            )
+        })
+        .when_some(group_undo, |d, uid| d.child(undo_button(("grp-undo", gid as usize), ops, uid, p)))
+        .child(
+            div()
+                .id(("grp-x", gid as usize))
+                .size(px(24.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme::RADIUS_SM)
+                .text_color(p.text_secondary)
+                .tooltip(move |w, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(if active { t!("Cancel") } else { t!("Close") }).build(w, cx)
+                })
+                .hover(|s| s.bg(p.pressed))
+                .child(Icon::new(L::X).size(px(12.)))
+                .on_click(move |_, _, cx| {
+                    ops_close.update(cx, |o, cx| {
+                        if active {
+                            o.cancel_group(gid);
+                        } else {
+                            o.remove_group(gid);
+                        }
+                        cx.notify();
+                    });
+                }),
+        );
+    let mut card = v_flex().child(row);
+    if expanded {
+        let kids: Vec<AnyElement> = children.iter().map(|child| render_op(ops, child, p)).collect();
+        card = card.child(
+            div()
+                .ml(px(10.))
+                .pl(px(8.))
+                .border_l_1()
+                .border_color(p.border)
+                .child(v_flex().gap_1().children(kids)),
+        );
     }
     card.into_any_element()
 }
@@ -1699,12 +2307,13 @@ fn ensure_scroll(entity: Entity<Ops>, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             entity.update(cx, |o, cx| {
-                let live = o.open && o.ops.iter().any(|x| x.expanded && matches!(x.phase, OpPhase::Running));
+                let visible = |x: &OpState| x.group.is_none_or(|gid| o.groups.iter().find(|g| g.id == gid).is_none_or(|g| g.expanded));
+                let live = o.open && o.ops.iter().any(|x| x.expanded && matches!(x.phase, OpPhase::Running) && visible(x));
                 if live {
                     // paused cards keep the graph running: a zero-rate sample each tick
                     // makes the curve fall to 0 and the window slide on
                     for x in o.ops.iter_mut() {
-                        if x.expanded && matches!(x.phase, OpPhase::Running) && x.paused.load(Ordering::Relaxed) {
+                        if x.expanded && matches!(x.phase, OpPhase::Running) && x.paused.load(Ordering::Relaxed) && visible(x) {
                             x.push_work(Instant::now(), x.last_work, x.unit.unwrap_or(WorkUnit::Byte), x.work_total);
                         }
                     }
@@ -1897,6 +2506,26 @@ fn completed_in(ms: u64) -> String {
     t!("Completed in {t}", t = took)
 }
 
+/// How one card of a group ends given the whole operation's result. A source whose own work
+/// settled cleanly (`ended` with `ok`) stays Done even when another source was cancelled or
+/// failed; a source interrupted by a cancel ends with `ended` but not `ok`, so it is Cancelled,
+/// not Done.
+fn group_card_phase(result: &Result<bool, String>, ended: bool, ended_ok: bool) -> OpPhase {
+    match result {
+        Ok(true) => OpPhase::Done,
+        Ok(false) if ended && ended_ok => OpPhase::Done,
+        Ok(false) => OpPhase::Cancelled,
+        Err(_) if ended && ended_ok => OpPhase::Done,
+        Err(e) => OpPhase::Failed(e.clone()),
+    }
+}
+
+/// "Cancelled by User after 5 s": a job the user stopped, with how long it ran before that.
+fn cancelled_by_user_in(ms: u64) -> String {
+    let took = took_text_with(ms, (crate::t!("s"), crate::t!("min"), crate::t!("h")), rf_core::format::decimal_mark());
+    t!("Cancelled by User after {t}", t = took)
+}
+
 /// The exact time a finished job ran: milliseconds under a second, one decimal under ten seconds,
 /// then whole seconds, minutes and hours. Unlike `fmt_duration` this is a measurement, not an
 /// estimate, so there is no "~". Pure: the unit labels and the decimal separator are parameters.
@@ -1967,15 +2596,19 @@ mod tests {
         OpState {
             id: 1,
             title: String::new(),
+            tip: None,
             total: 0,
             done: 0,
             current: None,
             phase: OpPhase::Running,
             cancel: Arc::new(AtomicBool::new(false)),
+            cancelled_by_user: false,
+            undo_id: None,
             paused: Arc::new(AtomicBool::new(false)),
             started: Instant::now(),
             ended_at: None,
             src: None,
+            group: None,
             moving: false,
             ended: false,
             ended_ok: false,
@@ -2020,6 +2653,49 @@ mod tests {
         assert_eq!(fmt_duration_with(150.0, u), "~3 dk");
         assert_eq!(fmt_duration_with(3580.0, u), "~1 sa 0 dk");
         assert_eq!(fmt_duration_with(3900.0, u), "~1 sa 5 dk");
+    }
+
+    #[test]
+    fn cancel_marks_active_cards_as_cancelled_by_the_user() {
+        use super::{OpGroup, Ops};
+        let mut first = dummy_op();
+        first.id = 2;
+        first.group = Some(1);
+        let mut second = dummy_op();
+        second.id = 3;
+        second.phase = OpPhase::Done;
+        second.group = Some(1);
+        let cancel = first.cancel.clone();
+        let mut ops = Ops {
+            ops: vec![first, second],
+            groups: vec![OpGroup { id: 1, title: String::new(), tip: None, children: vec![2, 3], moving: false, expanded: true, user_cancelled: false, undo_id: None, started: Instant::now() }],
+            next: 4,
+            open: false,
+            unseen_failure: false,
+            owner: None,
+            in_window: false,
+            auto_closed: None,
+            scroll: gpui_kit::ScrollHandle::new(),
+        };
+        ops.cancel_op(2);
+        assert!(cancel.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(ops.ops[0].cancelled_by_user);
+        assert!(ops.groups[0].user_cancelled);
+        assert!(!ops.ops[1].cancelled_by_user, "an already finished card is not called cancelled by the user");
+    }
+
+    #[test]
+    fn a_group_card_interrupted_by_cancel_is_cancelled_not_completed() {
+        use super::{OpPhase, group_card_phase};
+        let stopped: Result<bool, String> = Err(String::new());
+        // fastcopy's source tick says ended=true, ok=false when a cancel stops its job
+        assert!(matches!(group_card_phase(&Ok(false), true, false), OpPhase::Cancelled));
+        // a source that had already settled cleanly stays Done
+        assert!(matches!(group_card_phase(&Ok(false), true, true), OpPhase::Done));
+        // a source that never started
+        assert!(matches!(group_card_phase(&Ok(false), false, false), OpPhase::Cancelled));
+        assert!(matches!(group_card_phase(&Ok(true), false, false), OpPhase::Done));
+        assert!(matches!(group_card_phase(&stopped, false, false), OpPhase::Failed(_)));
     }
 }
 

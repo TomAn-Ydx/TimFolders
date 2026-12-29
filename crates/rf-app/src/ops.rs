@@ -479,14 +479,24 @@ impl FolderView {
             vec![
                 crate::prompt::Button::new(t!("Flatten"), crate::prompt::Kind::Primary, move |_, _, cx| {
                     let dir = dir.clone();
-                    crate::status_center::start(cx, format!("{} {name}", t!("Flattening:")), move |t| {
-                        let mut rec = Flattened::default();
-                        let r = flatten(&dir, &t, &mut rec);
-                        if !rec.moves.is_empty() || !rec.removed.is_empty() {
-                            crate::undo::push(crate::undo::UndoOp::Flattened { dir: dir.clone(), rec });
-                        }
-                        r
-                    });
+                    let undo = crate::status_center::new_undo_slot();
+                    let undo_work = undo.clone();
+                    crate::status_center::start_recorded(
+                        cx,
+                        format!("{} {name}", t!("Flattening:")),
+                        None,
+                        undo,
+                        move |t| {
+                            let mut rec = Flattened::default();
+                            let r = flatten(&dir, &t, &mut rec);
+                            if !rec.moves.is_empty() || !rec.removed.is_empty() {
+                                let id = crate::undo::push(crate::undo::UndoOp::Flattened { dir: dir.clone(), rec });
+                                crate::status_center::set_undo_slot(&undo_work, id);
+                            }
+                            r
+                        },
+                        None,
+                    );
                     Ok(())
                 }),
                 crate::prompt::Button::cancel(),
@@ -987,9 +997,15 @@ pub fn links_op(cx: &mut App, jobs: Vec<(PathBuf, Vec<PathBuf>)>, after: impl Fn
     let made = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<(PathBuf, PathBuf)>::new()));
     let m2 = made.clone();
     let suffix = t!("link");
-    crate::status_center::start_with(
+    let targets: Vec<PathBuf> = jobs.iter().flat_map(|(_, t)| t.iter().cloned()).collect();
+    let tip = crate::status_center::item_tip(&targets);
+    let undo = crate::status_center::new_undo_slot();
+    let undo_done = undo.clone();
+    crate::status_center::start_recorded(
         cx,
         format!("{} {}", t!("Creating links:"), crate::i18n::items(n)),
+        tip,
+        undo,
         move |_| {
             for (dir, targets) in &jobs {
                 let (pairs, err) = fileops::create_links(targets, dir, suffix);
@@ -1005,7 +1021,8 @@ pub fn links_op(cx: &mut App, jobs: Vec<(PathBuf, Vec<PathBuf>)>, after: impl Fn
             if pairs.is_empty() {
                 return;
             }
-            crate::undo::push(crate::undo::UndoOp::Linked { pairs: pairs.clone() });
+            let id = crate::undo::push(crate::undo::UndoOp::Linked { pairs: pairs.clone() });
+            crate::status_center::set_undo_slot(&undo_done, id);
             after(pairs, cx);
         })),
     );

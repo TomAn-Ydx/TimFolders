@@ -123,8 +123,9 @@ pub fn add_into(cx: &mut gpui_kit::App, archive: PathBuf, inner: PathBuf, source
         return;
     }
     let title = format!("{} {} → {}", t!("Adding to archive:"), crate::i18n::items(sources.len()), rf_core::history::display_name(&archive));
+    let tip = crate::status_center::item_tip(&sources);
     let inner_dir = inner.to_string_lossy().replace('\\', "/").trim_matches('/').to_string();
-    crate::status_center::start_logo(cx, title, crate::status_center::CardLogo::Archive, move |t| {
+    crate::status_center::start_logo_tip(cx, title, crate::status_center::CardLogo::Archive, tip, move |t| {
         let cancel = t.cancel.clone();
         let opts = options(&archive);
         // names already inside: asked the way a copy into a folder asks (upstream rustyfiles,
@@ -245,7 +246,9 @@ pub fn delete_inside(cx: &mut gpui_kit::App, archive: PathBuf, inners: Vec<Strin
         return;
     }
     let title = format!("{} {} ← {}", t!("Deleting from archive:"), crate::i18n::items(inners.len()), rf_core::history::display_name(&archive));
-    crate::status_center::start_logo(cx, title, crate::status_center::CardLogo::Delete, move |t| {
+    let names: Vec<String> = inners.iter().map(|i| i.rsplit('/').next().unwrap_or(i).to_string()).collect();
+    let tip = Some(crate::tc_confirm::listed(&names));
+    crate::status_center::start_logo_tip(cx, title, crate::status_center::CardLogo::Delete, tip, move |t| {
         let cancel = t.cancel.clone();
         let opts = options(&archive);
         let mut prog = crate::status_center::archive_progress_pub(&t);
@@ -629,7 +632,8 @@ pub fn open_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
         return;
     }
     let title = format!("{} {}", t!("Opening from archive:"), names(&paths));
-    crate::status_center::start(cx, title, move |t| {
+    let tip = crate::status_center::item_tip(&paths);
+    crate::status_center::start_with_tip(cx, title, tip, move |t| {
         let cancel = t.cancel.clone();
         let mut prog = crate::status_center::archive_progress_pub(&t);
         let real = match extract_items(&paths, &|| cancel.load(std::sync::atomic::Ordering::Relaxed), &mut prog) {
@@ -641,7 +645,7 @@ pub fn open_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
             rf_linux::shell::open(&p)?;
         }
         Ok(true)
-    });
+    }, None);
 }
 
 /// Ctrl+C on items inside an archive: the clipboard is emptied at once (a quick paste must not
@@ -659,7 +663,8 @@ pub fn copy_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
         let _ = tx.send(rf_linux::clipboard::sequence());
     });
     let title = format!("{} {}", t!("Copying from archive:"), names(&paths));
-    crate::status_center::start(cx, title, move |t| {
+    let tip = crate::status_center::item_tip(&paths);
+    crate::status_center::start_with_tip(cx, title, tip, move |t| {
         let seq = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or(0);
         let cancel = t.cancel.clone();
         let mut prog = crate::status_center::archive_progress_pub(&t);
@@ -678,7 +683,7 @@ pub fn copy_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
         });
         rx.recv().map_err(|_| anyhow::anyhow!("pano"))??;
         Ok(true)
-    });
+    }, None);
 }
 
 /// Copies extracted for DirectLook: (archive, mtime, inner) → file. Moving through an archive

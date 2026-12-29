@@ -8067,5 +8067,10 @@
   "id": "e19c1fe5",
   "en": "Each launch starts its own rfiles with its own window",
   "new": true
+ },
+ {
+  "id": "79748904",
+  "en": "Cancelled by User after {t}",
+  "new": true
  }
 ]

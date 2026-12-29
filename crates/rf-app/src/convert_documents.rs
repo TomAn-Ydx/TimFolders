@@ -76,8 +76,8 @@ pub(crate) fn failed_message(failed: &[(String, String)]) -> Option<String> {
 }
 
 /// Runs `work` as a Status Center job titled `title`. A failed file is said as for the pictures; what could not be kept is logged.
-fn job(cx: &mut App, title: String, work: impl FnOnce(&Arc<rf_linux::fileops::Tracker>) -> anyhow::Result<Report> + Send + 'static) {
-    crate::status_center::start_logo(cx, title.clone(), crate::status_center::CardLogo::Convert, move |t| {
+fn job(cx: &mut App, title: String, tip: Option<String>, work: impl FnOnce(&Arc<rf_linux::fileops::Tracker>) -> anyhow::Result<Report> + Send + 'static) {
+    crate::status_center::start_logo_tip(cx, title.clone(), crate::status_center::CardLogo::Convert, tip, move |t| {
         let report = work(&t)?;
         for n in &report.notes {
             log::info!("{title}: {n}");
@@ -92,7 +92,8 @@ fn job(cx: &mut App, title: String, work: impl FnOnce(&Arc<rf_linux::fileops::Tr
 /// Document files into `format` (PDF, DOCX, or text from a DOCX / EPUB / ODT), each beside itself, one after another.
 pub fn convert_documents(cx: &mut App, sources: Vec<PathBuf>, format: DocFormat) {
     let title = format!("{} {} → {}", t!("Converting:"), named(&sources), format.label());
-    job(cx, title, move |t| {
+    let tip = crate::status_center::item_tip(&sources);
+    job(cx, title, tip, move |t| {
         let mut report = Report::new();
         let n = sources.len() as u32;
         for (i, source) in sources.iter().enumerate() {
@@ -117,7 +118,8 @@ pub fn convert_documents(cx: &mut App, sources: Vec<PathBuf>, format: DocFormat)
 /// Pictures into a PDF: one file with a page a picture (`one_file`), or a PDF a picture.
 pub fn convert_pictures_to_pdf(cx: &mut App, sources: Vec<PathBuf>, options: PictureOptions, one_file: bool) {
     let title = format!("{} {} → PDF", t!("Converting:"), named(&sources));
-    job(cx, title, move |t| {
+    let tip = crate::status_center::item_tip(&sources);
+    job(cx, title, tip, move |t| {
         let mut report = Report::new();
         let progress = |done: u32, total: u32, name: &str| (t.on_progress)(total, done, Some(name.to_string()));
         if one_file {
@@ -157,7 +159,8 @@ pub fn convert_pictures_to_pdf(cx: &mut App, sources: Vec<PathBuf>, options: Pic
 /// The pages of PDFs as pictures, one file a page, next to each PDF.
 pub fn convert_pdf_pages(cx: &mut App, sources: Vec<PathBuf>, format: PictureFormat, options: PictureOptions, dpi: u32) {
     let title = format!("{} {} → {}", t!("Converting:"), named(&sources), format.label());
-    job(cx, title, move |t| {
+    let tip = crate::status_center::item_tip(&sources);
+    job(cx, title, tip, move |t| {
         let mut report = Report::new();
         let progress = |done: u32, total: u32, name: &str| (t.on_progress)(total, done, Some(name.to_string()));
         let outcomes = rf_linux::convert_documents::pdf_pages(&sources, format, &options, dpi, &t.cancel, &progress);

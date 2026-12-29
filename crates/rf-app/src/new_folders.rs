@@ -67,9 +67,13 @@ pub(crate) fn show(dir: PathBuf, done: Rc<dyn Fn(&mut App)>, window: &mut Window
 fn make(dir: PathBuf, list: Vec<String>, done: Rc<dyn Fn(&mut App)>, cx: &mut App) {
     let made: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
     let (work_made, end_made) = (made.clone(), made);
-    crate::status_center::start_with(
+    let undo = crate::status_center::new_undo_slot();
+    let undo_done = undo.clone();
+    crate::status_center::start_recorded(
         cx,
         t!("New folders").to_string(),
+        None,
+        undo,
         move |_| {
             for name in &list {
                 let path = rf_linux::fileops::new_folder_named(&dir, name)?;
@@ -80,7 +84,8 @@ fn make(dir: PathBuf, list: Vec<String>, done: Rc<dyn Fn(&mut App)>, cx: &mut Ap
         Some(Box::new(move |_, cx| {
             let paths = std::mem::take(&mut *end_made.lock().unwrap());
             if !paths.is_empty() {
-                crate::undo::push(crate::undo::UndoOp::CreatedAll { paths });
+                let id = crate::undo::push(crate::undo::UndoOp::CreatedAll { paths });
+                crate::status_center::set_undo_slot(&undo_done, id);
             }
             done(cx);
         })),

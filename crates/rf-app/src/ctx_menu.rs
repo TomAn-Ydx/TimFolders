@@ -298,7 +298,8 @@ impl FolderView {
             v.push(Item::action(t!("Install font"), icon(L::Type), move |w, cx| {
                 let fonts = fonts.clone();
                 let title = format!("{} {}", t!("Installing font:"), crate::i18n::items(fonts.len()));
-                crate::status_center::start_with(cx, title, move |_| {
+                let tip = crate::status_center::item_tip(&fonts);
+                crate::status_center::start_with_tip(cx, title, tip, move |_| {
                     for f in &fonts {
                         rf_linux::fileactions::install_font_for_user(f)?;
                     }
