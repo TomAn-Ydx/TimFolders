@@ -198,6 +198,7 @@ pub(crate) fn start_mark(step: &str) {
 }
 
 pub fn main() {
+    rf_linux::configure_heap();
     // the converter's helper processes (one audio or table file each, see convert_audio and convert_table): no window, no
     // settings, nothing of the file manager's start-up
     let args: Vec<String> = std::env::args().collect();

@@ -183,7 +183,7 @@ pub fn trash(path: &Path) -> Result<PathBuf> {
     // NAME, NAME.2, NAME.3…: the info file is created exclusively, so two trashers can't
     // pick the same one
     for n in 1u32.. {
-        let stem = if n == 1 { name.clone() } else { format!("{name}.{n}") };
+        let stem = trash_name(&name, n);
         let info = t.info().join(format!("{stem}.trashinfo"));
         let dest = t.files().join(&stem);
         if std::fs::symlink_metadata(&dest).is_ok() {
@@ -205,6 +205,28 @@ pub fn trash(path: &Path) -> Result<PathBuf> {
         };
     }
     unreachable!()
+}
+
+/// The name an item gets in `files/`: NAME, NAME.2, NAME.3… with room left for the
+/// `.trashinfo` its record is called by. A name takes 255 bytes at most, and one near that is
+/// made shorter in the trash (the record holds the whole path, so it comes back under its own
+/// name). The extension stays, so the kind of file still shows.
+fn trash_name(name: &str, n: u32) -> String {
+    const ROOM: usize = 255 - ".trashinfo".len();
+    let num = if n == 1 { String::new() } else { format!(".{n}") };
+    if name.len() + num.len() <= ROOM {
+        return format!("{name}{num}");
+    }
+    // (an "extension" that is most of the name is none)
+    let (stem, ext) = match name.rfind('.') {
+        Some(i) if i > 0 && name.len() - i < 32 => name.split_at(i),
+        _ => (name, ""),
+    };
+    let mut cut = stem.len().min(ROOM.saturating_sub(num.len() + ext.len()));
+    while !stem.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}{num}{ext}", &stem[..cut])
 }
 
 /// Size of a trashed item, symlinks not followed.
@@ -291,9 +313,38 @@ pub fn restore(items: &[RecycleItem]) -> anyhow::Result<()> {
 /// Removes something from a trash for good (symlinks as links).
 fn remove(p: &Path) -> std::io::Result<()> {
     match std::fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => std::fs::remove_dir_all(p),
+        Ok(m) if m.is_dir() => remove_folder(p),
         Ok(_) => std::fs::remove_file(p),
         Err(e) => Err(e),
+    }
+}
+
+/// Deletes a folder of the trash for good. Nothing can be taken out of a read-only folder (Go
+/// keeps its downloaded modules in such ones), so where that stops it, the folders in it are
+/// made writable and it is tried once more.
+fn remove_folder(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            make_writable(path);
+            std::fs::remove_dir_all(path)
+        }
+        done => done,
+    }
+}
+
+/// Lets the owner write to `dir` and the folders in it, never through a link. What can't be
+/// changed is left; the delete says so.
+fn make_writable(dir: &Path) {
+    let Ok(meta) = std::fs::symlink_metadata(dir) else { return };
+    if !meta.is_dir() {
+        return;
+    }
+    let mode = meta.permissions().mode();
+    if mode & 0o700 != 0o700 {
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode | 0o700));
+    }
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        make_writable(&entry.path());
     }
 }
 
@@ -333,6 +384,61 @@ mod tests {
         let tmp = std::env::temp_dir();
         let missing = tmp.join(format!("rf-no-such-{}", std::process::id())).join("share/Trash");
         assert_eq!(nearest_dev(&missing).unwrap(), std::fs::metadata(&tmp).unwrap().dev());
+    }
+
+    #[test]
+    fn very_long_names_leave_room_for_their_record() {
+        let long = "n".repeat(255);
+        assert_eq!(trash_name("a.txt", 1), "a.txt");
+        assert_eq!(trash_name("a.txt", 3), "a.txt.3");
+        assert_eq!(trash_name(&long, 1).len(), 245);
+        assert_eq!(trash_name(&long, 2), "n".repeat(243) + ".2");
+        let turkish = "ğ".repeat(125) + ".txt";
+        let t = trash_name(&turkish, 2);
+        assert!(t.len() <= 245 && t.starts_with("ğğ") && t.ends_with("ğ.2.txt"), "{t}");
+    }
+
+    /// A read-only folder (Go's module cache) is removed for good, and a link out of it is
+    /// not followed.
+    #[test]
+    fn read_only_folders_are_removed_and_links_out_are_not_followed() {
+        let d = std::env::temp_dir().join(format!("rf-trash-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mode = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+        let outside = d.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("keep.txt"), b"keep").unwrap();
+        mode(&outside, 0o555);
+        let module = d.join("pkg/mod/lib@v1");
+        std::fs::create_dir_all(module.join("sub")).unwrap();
+        std::fs::write(module.join("sub/a.go"), b"package a").unwrap();
+        std::os::unix::fs::symlink(&outside, module.join("link")).unwrap();
+        mode(&module.join("sub"), 0o555);
+        mode(&module, 0o555);
+        remove(&d.join("pkg")).unwrap();
+        assert!(!d.join("pkg").exists());
+        assert_eq!(std::fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o555);
+        assert!(outside.join("keep.txt").exists());
+        mode(&outside, 0o755);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A file whose name is near the longest goes to the trash, shows its own name and comes
+    /// back under it.
+    #[test]
+    fn a_file_with_a_very_long_name_goes_to_the_trash_and_back() {
+        let Some(home) = dirs::home_dir() else { return };
+        let dir = home.join(format!(".cache/rf-trash-long-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("ğ".repeat(125) + ".txt");
+        std::fs::write(&f, b"long").unwrap();
+        let in_trash = trash(&f).unwrap();
+        let found: Vec<RecycleItem> = list().unwrap().into_iter().filter(|i| i.parsing_path == in_trash.to_string_lossy()).collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "ğ".repeat(125) + ".txt");
+        restore(&found).unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"long");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

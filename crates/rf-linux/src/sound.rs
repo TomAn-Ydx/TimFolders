@@ -40,7 +40,8 @@ fn run(program: &str, args: &[&str]) -> bool {
 
 /// The sound file of `id` in the freedesktop theme, under the XDG data folders.
 fn theme_file(id: &str) -> Option<PathBuf> {
-    let dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".to_string());
+    // (set but empty is the same as not set, as the XDG spec says)
+    let dirs = std::env::var("XDG_DATA_DIRS").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".to_string());
     let mut roots: Vec<PathBuf> = dirs::data_dir().into_iter().collect();
     roots.extend(dirs.split(':').filter(|d| !d.is_empty()).map(PathBuf::from));
     candidates(&roots, id).into_iter().find(|p| p.is_file())

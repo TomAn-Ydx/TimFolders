@@ -168,7 +168,8 @@ pub fn show(menu: Menu, pos: Point<Pixels>, window: &mut Window, cx: &mut App) -
     let main = window.window_handle();
     let view = cx.new(|cx| MenuView {
         quick: menu.quick,
-        root: Rc::new(menu.items),
+        // (rows the settings turn off leave their separators behind: two in a row, or one at an end)
+        root: Rc::new(without_stray_separators(menu.items)),
         root_gen: 0,
         pos,
         open: Vec::new(),
@@ -245,6 +246,36 @@ pub fn shell_icon(icon: &rf_linux::ctxmenu::ShellIcon, cx: &mut App) -> Option<A
     Some(img)
 }
 
+/// A list without separators at its ends or two in a row (what is left when a row between them goes).
+pub(crate) fn without_stray_separators(items: Vec<Item>) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec::with_capacity(items.len());
+    for it in items {
+        if matches!(it, Item::Separator) && out.last().is_none_or(|l| matches!(l, Item::Separator)) {
+            continue;
+        }
+        out.push(it);
+    }
+    while matches!(out.last(), Some(Item::Separator)) {
+        out.pop();
+    }
+    out
+}
+
+#[cfg(test)]
+mod separator_tests {
+    use super::{Item, MenuIcon, without_stray_separators};
+
+    #[test]
+    fn stray_separators_go() {
+        let kinds = |v: &[Item]| v.iter().map(|i| if matches!(i, Item::Separator) { '-' } else { 'a' }).collect::<String>();
+        let a = || Item::action("a", MenuIcon::None, |_, _| {});
+        let s = || Item::Separator;
+        assert_eq!(kinds(&without_stray_separators(vec![s(), a(), s(), s(), a(), s()])), "a-a");
+        assert_eq!(kinds(&without_stray_separators(vec![a(), s(), a()])), "a-a");
+        assert_eq!(kinds(&without_stray_separators(vec![s(), s()])), "");
+    }
+}
+
 fn level_height(items: &[Item], quick: bool) -> f32 {
     PAD * 2. + if quick { QUICK_H } else { 0. } + items.iter().map(Item::height).sum::<f32>()
 }
@@ -252,7 +283,7 @@ fn level_height(items: &[Item], quick: bool) -> f32 {
 impl MenuView {
     /// Replaces the top-level items (a drop-down whose content arrives late).
     pub fn set_root(&mut self, items: Vec<Item>, cx: &mut Context<Self>) {
-        self.root = Rc::new(items);
+        self.root = Rc::new(without_stray_separators(items));
         self.root_gen += 1;
         self.open.clear();
         self.hl = None;
@@ -270,11 +301,8 @@ impl MenuView {
                 other => root.push(other.clone()),
             }
         }
-        // no separator at the end
-        while matches!(root.last(), Some(Item::Separator)) {
-            root.pop();
-        }
-        self.root = Rc::new(root);
+        // no separator at an end or two in a row: rows added late can come with separators of their own
+        self.root = Rc::new(without_stray_separators(root));
         self.root_gen += 1;
         self.open.clear();
         cx.notify();

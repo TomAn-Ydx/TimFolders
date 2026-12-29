@@ -529,14 +529,77 @@ fn rank(c: char) -> u32 {
         'ş' => r('s') + 2,
         'ü' => r('u') + 2,
         _ if l.is_ascii() => l as u32,
-        _ => 0x10000 + l as u32,
+        _ => match latin_base(l) {
+            Some(b) => r(b),
+            None => 0x10000 + l as u32,
+        },
     }
+}
+
+/// The letter an accented Latin letter is written on (`l` in lower case): á, ă, â, ạ are an a,
+/// đ a d, ơ an o, ư a u, é an e. Such a name sorts by its letters, as other file managers sort
+/// it, where the weights above put every one of them after z (Vietnamese, French and German
+/// names). The Turkish letters keep their own places above. `None` for anything else.
+fn latin_base(l: char) -> Option<char> {
+    const GROUPS: [(&str, char); 19] = [
+        ("àáâãäåāăą", 'a'),
+        ("ćĉċč", 'c'),
+        ("ðďđ", 'd'),
+        ("èéêëēĕėęě", 'e'),
+        ("ĝġģ", 'g'),
+        ("ĥħ", 'h'),
+        ("ìíîïĩīĭį", 'i'),
+        ("ĵ", 'j'),
+        ("ķ", 'k'),
+        ("ĺļľŀł", 'l'),
+        ("ñńņňŉ", 'n'),
+        ("òóôõøōŏőơ", 'o'),
+        ("ŕŗř", 'r'),
+        ("śŝš", 's'),
+        ("ţťŧ", 't'),
+        ("ùúûũūŭůűųư", 'u'),
+        ("ŵ", 'w'),
+        ("ýÿŷ", 'y'),
+        ("źżž", 'z'),
+    ];
+    // Vietnamese: the block of letters with a tone mark (Ạ U+1EA0 to ỹ U+1EF9) runs a, e, i, o, u, y in order
+    match l as u32 {
+        0x1EA0..=0x1EB7 => return Some('a'),
+        0x1EB8..=0x1EC7 => return Some('e'),
+        0x1EC8..=0x1ECB => return Some('i'),
+        0x1ECC..=0x1EE3 => return Some('o'),
+        0x1EE4..=0x1EF1 => return Some('u'),
+        0x1EF2..=0x1EF9 => return Some('y'),
+        _ => {}
+    }
+    GROUPS.iter().find(|(letters, _)| letters.contains(l)).map(|&(_, base)| base)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::entry::EntryKind;
+
+    #[test]
+    fn an_accented_latin_letter_sorts_by_its_letter_not_after_z() {
+        // Vietnamese, with a French one among them: each by the letter it is written on
+        let mut v = vec!["Zoo", "bình", "ăn", "an", "đá", "dê", "ước", "uống", "ơi", "ở", "éclair", "em"];
+        v.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(v, vec!["an", "ăn", "bình", "đá", "dê", "éclair", "em", "ở", "ơi", "ước", "uống", "Zoo"]);
+        assert_eq!(natural_cmp("Ạn", "b"), Ordering::Less);
+        assert_eq!(natural_cmp("Đà Nẵng", "Dz"), Ordering::Less);
+        assert_eq!(natural_cmp("Ỹ", "z"), Ordering::Less);
+        // the Turkish letters keep their places
+        assert_eq!(natural_cmp("çay", "cz"), Ordering::Greater);
+        // still a total order: every letter of the Vietnamese block sorts the same both ways
+        let all: Vec<String> = (0x1EA0u32..=0x1EF9).filter_map(char::from_u32).map(|c| format!("{c}x")).chain(["ax".into(), "zx".into()]).collect();
+        let mut fwd = all.clone();
+        fwd.sort_by(|a, b| natural_cmp(a, b));
+        let mut back: Vec<String> = all.into_iter().rev().collect();
+        back.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(fwd, back);
+        assert_eq!(fwd.last().map(String::as_str), Some("zx"));
+    }
 
     #[test]
     fn owner_group_and_permissions_sort() {

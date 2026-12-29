@@ -3131,14 +3131,11 @@ impl FolderView {
         cx.notify();
     }
 
-    /// Items a command acts on: the marked ones, else (Total Commander's keys) the one under the cursor. Entry numbers, in order.
+    /// Items a command acts on: the marked ones, else (Total Commander's keys) the one under the cursor. Entry numbers, in the
+    /// list's order.
     fn acted_on(&self) -> Vec<u32> {
-        let mut v: Vec<u32> = self.selected.iter().copied().collect();
-        if v.is_empty() && self.tc_on {
-            v.extend(self.cursor.and_then(|c| self.visible.get(c)).copied());
-        }
-        v.sort_unstable();
-        v
+        let under_cursor = self.cursor.and_then(|c| self.visible.get(c)).copied();
+        acted_on_of(&self.selected, self.tc_on, under_cursor, &self.visible)
     }
 
     fn grid_tile_w(&self) -> Pixels {
@@ -6153,6 +6150,49 @@ fn tile_cols(avail: f32, min: f32, max: f32, gap: f32) -> u16 {
     let fit = ((avail + gap) / (min + gap)).floor().max(1.);
     let need = ((avail + gap) / (max + gap)).ceil().max(1.);
     need.min(fit) as u16
+}
+
+/// The entry numbers a command acts on, in the order the list shows them (`visible`): the marked ones, else (`cursor_acts`:
+/// Total Commander's keys) the one under the cursor. Marked entries the list does not show (filtered out) come after, in the
+/// order they were read. Pure.
+///
+/// WHY the shown order: entries were in the order the folder was read ("1, 10, 100, 11, 2" on some file systems), so a batch
+/// rename of numbered files numbered them in that order instead of the list's 1, 2, 10.
+fn acted_on_of(selected: &HashSet<u32>, cursor_acts: bool, under_cursor: Option<u32>, visible: &[u32]) -> Vec<u32> {
+    if selected.is_empty() {
+        return if cursor_acts { under_cursor.into_iter().collect() } else { Vec::new() };
+    }
+    let mut v: Vec<u32> = visible.iter().copied().filter(|i| selected.contains(i)).collect();
+    if v.len() < selected.len() {
+        let shown: HashSet<u32> = v.iter().copied().collect();
+        let mut rest: Vec<u32> = selected.iter().copied().filter(|i| !shown.contains(i)).collect();
+        rest.sort_unstable();
+        v.extend(rest);
+    }
+    v
+}
+
+#[cfg(test)]
+mod acted_on_tests {
+    use std::collections::HashSet;
+
+    #[test]
+    fn commands_take_the_selection_in_the_lists_order() {
+        let none: HashSet<u32> = HashSet::new();
+        let marked: HashSet<u32> = [5, 2].into_iter().collect();
+        let shown = [5, 3, 2];
+        assert_eq!(super::acted_on_of(&none, true, Some(3), &shown), vec![3]);
+        assert_eq!(super::acted_on_of(&none, false, Some(3), &shown), Vec::<u32>::new());
+        assert_eq!(super::acted_on_of(&none, true, None, &shown), Vec::<u32>::new());
+        assert_eq!(super::acted_on_of(&marked, true, Some(3), &shown), vec![5, 2], "in the list's order");
+        assert_eq!(super::acted_on_of(&marked, false, Some(3), &shown), vec![5, 2]);
+        // numbered files read as 1, 10, 100, 11, 2 and shown as 1, 2, 10, 11, 100: a rename takes the shown order
+        let read_order: HashSet<u32> = [0, 1, 2, 3, 4].into_iter().collect();
+        assert_eq!(super::acted_on_of(&read_order, false, None, &[0, 4, 1, 3, 2]), vec![0, 4, 1, 3, 2]);
+        // a marked entry the filter hides comes after the shown ones
+        let with_hidden: HashSet<u32> = [7, 2, 9].into_iter().collect();
+        assert_eq!(super::acted_on_of(&with_hidden, false, None, &[9, 1, 2]), vec![9, 2, 7]);
+    }
 }
 
 #[cfg(test)]

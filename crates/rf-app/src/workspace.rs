@@ -358,6 +358,8 @@ fn session_text(loc: &Location) -> String {
         Location::Path(p) => rf_core::history::redact_credentials(&p.to_string_lossy()),
         Location::Search { root, .. } => root.to_string_lossy().into_owned(),
         Location::RecycleBin => "shell:RecycleBinFolder".into(),
+        // (a Settings tab came back as Home after a restart)
+        Location::Settings => "rfiles:settings".into(),
         _ => String::new(),
     }
 }
@@ -5490,11 +5492,11 @@ mod launch_tests {
 
     #[test]
     fn session_tabs_come_back_as_they_were() {
-        for loc in [Location::Path(PathBuf::from("/home/özer/Belgeler")), Location::RecycleBin] {
+        for loc in [Location::Path(PathBuf::from("/home/özer/Belgeler")), Location::RecycleBin, Location::Settings] {
             assert_eq!(parse_launch(&super::session_text(&loc)).0, loc);
         }
         // places a session can't keep come back as Home
-        assert_eq!(super::session_text(&Location::Settings), "");
+        assert_eq!(super::session_text(&Location::Tag(3)), "");
     }
 }
 

@@ -39,7 +39,7 @@ use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::fileops::{Tracker, Transfer};
@@ -330,7 +330,7 @@ impl Plan {
             _ => (name.clone(), String::new()),
         };
         (2..)
-            .map(|n| dir.join(format!("{stem} ({n}){ext}")))
+            .map(|n| crate::fileops::numbered(dir, &stem, &ext, n))
             .find(|p| !self.taken.contains(&key(p)) && std::fs::symlink_metadata(p).is_err())
             .expect("a free name")
     }
@@ -536,6 +536,11 @@ fn stamp(m: &std::fs::Metadata) -> String {
 /// on a partial copy at `dst` from there (whatever lies beyond is cut off first). `index`:
 /// the job's index in the journal (big files record checkpoints there).
 fn copy_file(src: &Path, dst: &Path, size: u64, run: &Run, at: u64, index: Option<usize>) -> std::io::Result<()> {
+    // (opening a pipe waits for a program to write to it, and a device may never end: the
+    // fallback engine leaves those out and says so)
+    if !std::fs::symlink_metadata(src)?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"));
+    }
     let from = File::open(src)?;
     let meta = from.metadata()?;
     let mut to = if at > 0 {
@@ -577,7 +582,12 @@ fn move_into_place(from: &Path, to: &Path, replace: bool) -> std::io::Result<()>
 /// A temporary name next to `dst` for a copy that replaces it.
 fn part_name(dst: &Path, tag: &str) -> PathBuf {
     let name = dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    dst.with_file_name(format!(".{name}.{tag}.rfpart"))
+    // a name takes 255 bytes at most, and one near that has no room for more
+    let mut end = name.len().min(255usize.saturating_sub(tag.len() + 9));
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    dst.with_file_name(format!(".{}.{tag}.rfpart", &name[..end]))
 }
 
 /// A copy into `to`; a resumed one carries on from its checkpoint, and starts over if it can't
@@ -663,8 +673,16 @@ fn execute(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: &Track
 /// `already`: (source, copy) pairs done before (a resumed job), checked and finished like the
 /// rest.
 fn run_jobs(mut p: Plan, tracker: &Tracker, threads: usize, journal: Option<(&Jr, Vec<usize>)>, already: Vec<(PathBuf, PathBuf)>) -> Outcome {
+    // each new folder as closed as its source from the start (open to its owner so that it can
+    // be filled): a private folder was readable by everyone while it was copied
+    let modes: std::collections::HashMap<&Path, u32> =
+        p.new_dirs.iter().filter_map(|(s, d)| std::fs::metadata(s).ok().map(|m| (d.as_path(), m.permissions().mode() & 0o777 | 0o700))).collect();
     for d in &p.dirs {
-        if let Err(e) = std::fs::create_dir(d) {
+        let mut b = std::fs::DirBuilder::new();
+        if let Some(&m) = modes.get(d.as_path()) {
+            b.mode(m);
+        }
+        if let Err(e) = b.create(d) {
             if e.kind() != std::io::ErrorKind::AlreadyExists {
                 log::warn!("fastcopy: mkdir {}: {e}", d.display());
             }
@@ -758,7 +776,7 @@ pub fn copy(sources: &[PathBuf], dest_dir: &Path, tracker: &Tracker, threads: us
 pub fn transfer(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
     // pasting where the items already are ("x - Copy"), and anything not on a plain file
     // system path: the shell's way
-    let same_dir = sources.iter().all(|s| s.parent() == Some(dest_dir));
+    let same_dir = sources.iter().all(|s| s.file_name().is_some_and(|n| crate::fileops::same_place(s, &dest_dir.join(n))));
     if same_dir || !local_fs(dest_dir) || !sources.iter().all(|s| local_fs(s)) {
         return crate::fileops::transfer_tracked(kind, sources, dest_dir, tracker);
     }
@@ -958,7 +976,7 @@ fn read_full(f: &mut File, buf: &mut [u8]) -> std::io::Result<usize> {
 
 /// `inner` is `outer` or inside it (component-wise; names are case-sensitive on Linux).
 fn inside(inner: &Path, outer: &Path) -> bool {
-    inner.starts_with(outer)
+    crate::fileops::is_inside(inner, outer)
 }
 
 /// Same file system (device), so a move there is a rename. A bind mount of the same device
