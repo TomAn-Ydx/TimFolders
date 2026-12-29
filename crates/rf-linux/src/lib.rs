@@ -94,6 +94,45 @@ pub mod xdg_apps;
 pub mod xdg_icons;
 pub mod xdg_thumbs;
 
+/// Keeps glibc from raising its trim threshold after a large folder closes, and limits
+/// per-thread malloc arenas so worker threads do not hold fragmented pages. Call at startup,
+/// before any thread. `MALLOC_TRIM_THRESHOLD_`, `MALLOC_ARENA_MAX` or `GLIBC_TUNABLES` set by
+/// the user win.
+#[cfg(target_env = "gnu")]
+pub fn configure_heap() {
+    let tunables = std::env::var("GLIBC_TUNABLES").unwrap_or_default();
+    if heap_param_free(std::env::var_os("MALLOC_TRIM_THRESHOLD_").is_some(), &tunables, "glibc.malloc.trim_threshold=") {
+        // SAFETY: called at startup before spawning workers, with a valid glibc threshold
+        unsafe {
+            libc::mallopt(libc::M_TRIM_THRESHOLD, 128 * 1024);
+        }
+    }
+    if heap_param_free(std::env::var_os("MALLOC_ARENA_MAX").is_some(), &tunables, "glibc.malloc.arena_max=") {
+        // SAFETY: called at startup before spawning workers, with a valid glibc arena limit
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, 2);
+        }
+    }
+}
+
+#[cfg(not(target_env = "gnu"))]
+pub fn configure_heap() {}
+
+/// Whether a heap setting is ours to make: neither its variable nor `GLIBC_TUNABLES` sets it.
+#[cfg(target_env = "gnu")]
+fn heap_param_free(has_env_override: bool, glibc_tunables: &str, tunable_prefix: &str) -> bool {
+    !has_env_override && !glibc_tunables.split(':').any(|entry| entry.starts_with(tunable_prefix))
+}
+
+#[cfg(all(test, target_env = "gnu"))]
+#[test]
+fn heap_settings_leave_the_users_own() {
+    assert!(heap_param_free(false, "", "glibc.malloc.arena_max="));
+    assert!(!heap_param_free(true, "", "glibc.malloc.arena_max="));
+    assert!(!heap_param_free(false, "glibc.malloc.trim_threshold=65536:glibc.malloc.arena_max=4", "glibc.malloc.arena_max="));
+    assert!(heap_param_free(false, "glibc.malloc.trim_threshold=65536", "glibc.malloc.arena_max="));
+}
+
 /// A file time in Unix milliseconds. A time before 1970 is negative, a real date; 0 stands for no time.
 pub(crate) fn time_ms(t: std::io::Result<std::time::SystemTime>) -> i64 {
     match t {
