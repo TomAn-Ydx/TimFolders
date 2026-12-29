@@ -339,7 +339,7 @@ impl Picker {
         }
         // the overlay scrollbar, like the icon grid's: last child, painted over the list
         list = list.child(
-            Scrollbar::vertical(scroll).id(("picker-ddscroll", which as usize)).mode(crate::settings::vertical_scrollbar_mode()),
+            Scrollbar::vertical(scroll).id(("picker-ddscroll", which as usize)).mode(crate::settings::vertical_scrollbar_mode(cx)),
         );
         list.into_any_element()
     }
@@ -447,7 +447,7 @@ impl Render for Picker {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(inner)
-            .child(Scrollbar::vertical(&self.scroll).id("picker-scrollbar").mode(crate::settings::vertical_scrollbar_mode()));
+            .child(Scrollbar::vertical(&self.scroll).id("picker-scrollbar").mode(crate::settings::vertical_scrollbar_mode(cx)));
 
         let footer = h_flex()
             .items_center()

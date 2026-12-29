@@ -2382,7 +2382,7 @@ impl Workspace {
             card = card.child(
                 Scrollbar::vertical(&self.addr_scroll)
                     .id("addr-sug-scrollbar")
-                    .mode(crate::settings::vertical_scrollbar_mode()),
+                    .mode(crate::settings::vertical_scrollbar_mode(cx)),
             );
         }
         Some(deferred(card).with_priority(2).into_any_element())
@@ -5070,9 +5070,8 @@ impl Workspace {
                     .min_h_0()
                     .relative()
                     .child(col)
-                    // the bar stays in view whatever the Scrollbar behavior setting says;
-                    // the rail has no list to scroll
-                    .when(bars, |d| d.child(Scrollbar::vertical(&sb_scroll).id("sidebar-scrollbar").mode(crate::settings::vertical_scrollbar_mode()))),
+                    // the bar follows Settings → Layout → Scrollbar behavior; the rail has no list to scroll
+                    .when(bars, |d| d.child(Scrollbar::vertical(&sb_scroll).id("sidebar-scrollbar").mode(crate::settings::vertical_scrollbar_mode(cx)))),
             )
             .child(div().mx_2().h(px(1.)).bg(p.divider))
             .child(div().px_2().py_1().child(settings))

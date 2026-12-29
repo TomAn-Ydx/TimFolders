@@ -256,8 +256,8 @@ impl Render for TextView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = crate::theme::Palette::for_window(window);
         let s = cx.global::<LookSettings>();
-        // the bar's visibility: Settings → Layout (DirectLook loads rfiles' settings
-        // read-only, never writes them); its mode is the vertical one — always in view
+        // the bar's visibility and mode: Settings → Layout (DirectLook loads rfiles' settings
+        // read-only, never writes them)
         let sb = cx.global::<crate::settings::Settings>();
         let bars = sb.show_scrollbar;
         let (numbers, wrap) = (s.look_text_line_numbers, s.look_text_wrap);
@@ -348,7 +348,7 @@ impl Render for TextView {
             })
             // the vertical bar: the list's own scroll range, painted over the right edge;
             // last child, so it sits above the lines (Settings → Layout → "Show scrollbar")
-            .when(bars, |d| d.child(Scrollbar::vertical(&self.list).id("text-scrollbar").mode(crate::settings::vertical_scrollbar_mode())))
+            .when(bars, |d| d.child(Scrollbar::vertical(&self.list).id("text-scrollbar").mode(crate::settings::vertical_scrollbar_mode(cx))))
             .into_any_element()
     }
 }

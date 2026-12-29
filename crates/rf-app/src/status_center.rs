@@ -1744,7 +1744,7 @@ pub fn render_flyout(ops: &Entity<Ops>, p: &Palette, top: Pixels, cx: &App) -> O
         div()
             .relative()
             .child(div().id("sc-list").max_h(px(460.)).overflow_y_scroll().track_scroll(&o.scroll).child(list))
-            .child(Scrollbar::vertical(&o.scroll).id("sc-scrollbar").mode(crate::settings::vertical_scrollbar_mode()))
+            .child(Scrollbar::vertical(&o.scroll).id("sc-scrollbar").mode(crate::settings::vertical_scrollbar_mode(cx)))
             .into_any_element()
     };
     Some(

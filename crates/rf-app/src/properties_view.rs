@@ -1638,7 +1638,7 @@ impl Render for PropsView {
                     )
                     // siblings of the scrolled box, not children: inside it they would be shifted
                     // with the content and counted in its height
-                    .child(Scrollbar::vertical(&self.scroll).id("props-scrollbar").mode(crate::settings::vertical_scrollbar_mode()))
+                    .child(Scrollbar::vertical(&self.scroll).id("props-scrollbar").mode(crate::settings::vertical_scrollbar_mode(cx)))
                     .child(Scrollbar::horizontal(&self.scroll).id("props-hscrollbar").mode(cx.global::<crate::settings::Settings>().scrollbar_mode())),
             )
             .child(

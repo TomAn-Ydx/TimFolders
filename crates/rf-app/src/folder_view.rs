@@ -1676,9 +1676,8 @@ impl FolderView {
         }
         let entity = cx.entity();
         // Settings → Layout → "Show scrollbar": overlay bars, shown whenever a column or the
-        // strip itself overflows — nothing is drawn when the content fits. The vertical bars
-        // stay in view whatever the Scrollbar behavior setting says (it governs the strip's
-        // horizontal one)
+        // strip itself overflows — nothing is drawn when the content fits. Their visibility
+        // follows Settings → Layout → Scrollbar behavior, both ways round.
         let bars = cx.global::<crate::settings::Settings>().show_scrollbar;
         let sb_mode = cx.global::<crate::settings::Settings>().scrollbar_mode();
         let mut strip = h_flex()
@@ -1704,7 +1703,7 @@ impl FolderView {
                 }
             }
             let width = self.miller_width(&dir);
-            strip = strip.child(static_column(("col-anc", k).into(), dir, width, list, Some(on_path), handle, p, entity.clone(), bars, crate::settings::vertical_scrollbar_mode()));
+            strip = strip.child(static_column(("col-anc", k).into(), dir, width, list, Some(on_path), handle, p, entity.clone(), bars, crate::settings::vertical_scrollbar_mode(cx)));
         }
         let count = self.visible.len();
         // nothing to list: why, where the rows would be
@@ -1735,7 +1734,7 @@ impl FolderView {
                 )
                 // last child: painted over the rows, so its clicks and drags come first
                 .when(bars, |d| {
-                    let bar = Scrollbar::vertical(&self.scroll).id("col-cur-scrollbar").mode(crate::settings::vertical_scrollbar_mode());
+                    let bar = Scrollbar::vertical(&self.scroll).id("col-cur-scrollbar").mode(crate::settings::vertical_scrollbar_mode(cx));
                     // The bar stands at the window's right edge however far the strip is
                     // scrolled sideways: its viewport is the strip's own bounds — the
                     // container never moves, only its content rides along. (The column's
@@ -1753,7 +1752,7 @@ impl FolderView {
             let width = self.miller_width(dir);
             let handle = self.col_scrolls.entry(dir.clone()).or_insert_with(UniformListScrollHandle::new).clone();
             let on_path = right.get(k + 1).map(|d| rf_core::history::display_name(d));
-            strip = strip.child(static_column(("col-next", k).into(), dir.clone(), width, list, on_path, handle, p, entity.clone(), bars, crate::settings::vertical_scrollbar_mode()));
+            strip = strip.child(static_column(("col-next", k).into(), dir.clone(), width, list, on_path, handle, p, entity.clone(), bars, crate::settings::vertical_scrollbar_mode(cx)));
         }
         if tail > 0.0 {
             strip = strip.child(div().w(px(tail)).flex_shrink_0().h_full());
@@ -6497,10 +6496,10 @@ impl FolderView {
                     .child(body)
                     .children(photo_pill)
                     // last child: painted over the list, so its clicks and drags come first.
-                    // Always in view while the list overflows (the Scrollbar behavior setting
-                    // governs the List style's sideways bar)
+                    // visibility follows Settings → Layout → Scrollbar behavior, as does the
+                    // List style's sideways bar
                     .when(list_body && cx.global::<crate::settings::Settings>().show_scrollbar, |d| {
-                        d.child(Scrollbar::vertical(&self.scroll).id("list-scrollbar").mode(crate::settings::vertical_scrollbar_mode()))
+                        d.child(Scrollbar::vertical(&self.scroll).id("list-scrollbar").mode(crate::settings::vertical_scrollbar_mode(cx)))
                     })
                     .when(side_bar && cx.global::<crate::settings::Settings>().show_scrollbar, |d| {
                         let base = self.scroll.0.borrow().base_handle.clone();
@@ -6820,8 +6819,9 @@ impl FolderView {
                             .child(recent_list),
                     ),
             )
-            // like the file list's: always in view (Settings → Layout → "Show scrollbar")
-            .when(bars, |d| d.child(Scrollbar::vertical(&home_scroll).id("home-scrollbar").mode(crate::settings::vertical_scrollbar_mode())))
+            // like the file list's: shown when the page overflows, with visibility set by
+            // Settings → Layout → Scrollbar behavior
+            .when(bars, |d| d.child(Scrollbar::vertical(&home_scroll).id("home-scrollbar").mode(crate::settings::vertical_scrollbar_mode(cx))))
             .into_any_element()
     }
 }

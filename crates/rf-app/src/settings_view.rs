@@ -845,7 +845,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App) -> AnyElement {
                     // the window's right edge, reachable however far the page is scrolled sideways:
                     // the bar's own bounds are its viewport (viewport_from_layout), not the page's,
                     // which rides the sideways scroll out of sight.
-                    .child(Scrollbar::vertical(&scroll).id("settings-scrollbar").mode(crate::settings::vertical_scrollbar_mode()).viewport_from_layout())
+                    .child(Scrollbar::vertical(&scroll).id("settings-scrollbar").mode(crate::settings::vertical_scrollbar_mode(cx)).viewport_from_layout())
                     // gpui paints no bar of its own, so the sideways bar is one of ours too
                     .child(Scrollbar::horizontal(&xscroll).id("settings-hscrollbar").mode(cx.global::<crate::settings::Settings>().scrollbar_mode())),
                 ),

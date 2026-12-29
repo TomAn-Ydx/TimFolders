@@ -800,7 +800,7 @@ impl Preview {
                                 .when(!md && !is_table(&e), |d| d.font_family(crate::sys::mono_font()).text_color(p.text_secondary).child(text.clone()))
                                 .when(md, |d| d.child(gpui_kit::component::text::TextView::markdown("pv-md", text.clone()))),
                         )
-                        .when(bars, |d| d.child(Scrollbar::vertical(&text_scroll).id("preview-text-scrollbar").mode(crate::settings::vertical_scrollbar_mode()))),
+                        .when(bars, |d| d.child(Scrollbar::vertical(&text_scroll).id("preview-text-scrollbar").mode(crate::settings::vertical_scrollbar_mode(cx)))),
                 );
             }
         }
@@ -928,7 +928,7 @@ impl Preview {
             .child(col.child(div().w_full().h(px(1.)).bg(p.divider)).child(props).children(hash_section))
             // like the file list's: shown while scrolling, fading out after (Settings →
             // Layout → "Show scrollbar")
-            .when(bars, |d| d.child(Scrollbar::vertical(&scroll).id("preview-scrollbar").mode(crate::settings::vertical_scrollbar_mode())))
+            .when(bars, |d| d.child(Scrollbar::vertical(&scroll).id("preview-scrollbar").mode(crate::settings::vertical_scrollbar_mode(cx))))
             .into_any_element()
     }
 }
