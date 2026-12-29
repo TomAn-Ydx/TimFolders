@@ -843,9 +843,15 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App) -> AnyElement {
                     // not a child of the scrolled box: inside it would be shifted with the content
                     // and counted in the scroll height). Outside the sideways scroller it stays at
                     // the window's right edge, reachable however far the page is scrolled sideways:
-                    // the bar's own bounds are its viewport (viewport_from_layout), not the page's,
-                    // which rides the sideways scroll out of sight.
-                    .child(Scrollbar::vertical(&scroll).id("settings-scrollbar").mode(crate::settings::vertical_scrollbar_mode(cx)).viewport_from_layout())
+                    // its viewport is the sideways scroller's own bounds — that container never
+                    // moves, only its content rides along — while the page's handle bounds would
+                    // ride the sideways scroll out of sight (same pinning as the Miller columns).
+                    .child(
+                        Scrollbar::vertical(&scroll)
+                            .id("settings-scrollbar")
+                            .mode(crate::settings::vertical_scrollbar_mode(cx))
+                            .viewport_bounds(xscroll.bounds()),
+                    )
                     // gpui paints no bar of its own, so the sideways bar is one of ours too
                     .child(Scrollbar::horizontal(&xscroll).id("settings-hscrollbar").mode(cx.global::<crate::settings::Settings>().scrollbar_mode())),
                 ),
