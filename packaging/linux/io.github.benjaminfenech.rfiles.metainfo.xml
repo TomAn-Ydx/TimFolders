@@ -32,6 +32,17 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.0" date="2026-12-29">
+      <description>
+        <p>
+          Theme folders bring colours, file and folder icons, a font and a text size of your own, and
+          a text size setting sizes every window. Batch rename follows the list's order, and Settings
+          tabs come back after a restart. Fixes to copying through links, private folders, named pipes
+          and very long names, to emptying read-only folders from the trash, to sorting accented
+          letters and finding RAR sets named in capitals, and to stray menu separators.
+        </p>
+      </description>
+    </release>
     <release version="0.17.0" date="2026-12-21">
       <description>
         <p>
