@@ -1417,6 +1417,7 @@ fn check_mark(p: &Palette, on: Option<bool>) -> Div {
 
 impl Render for PropsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::settings::apply_text_size(window);
         let p = Palette::for_window(window);
         if self.frame_dark != Some(p.dark) {
             self.frame_dark = Some(p.dark);

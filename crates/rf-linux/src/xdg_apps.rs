@@ -470,19 +470,28 @@ pub fn command_lines(app: &App, files: &[PathBuf]) -> Vec<Vec<String>> {
         Some(t) => lines
             .into_iter()
             .map(|l| {
-                let mut v = vec![t.clone()];
-                // kitty and foot take the command as is; gnome-terminal wants "--"; the rest "-e"
-                match t.rsplit('/').next().unwrap_or(&t) {
-                    "kitty" | "foot" => {}
-                    "gnome-terminal" | "kgx" | "ptyxis" => v.push("--".into()),
-                    _ => v.push("-e".into()),
-                }
+                let mut v = in_terminal(&t);
                 v.extend(l);
                 v
             })
             .collect(),
         None => lines,
     }
+}
+
+/// The start of a command line that runs a program in the terminal `t`: kitty and foot take
+/// the command as is; gnome-terminal wants "--"; xfce4-terminal "-x" (its "-e" takes one
+/// string); wezterm "start --"; the rest "-e".
+fn in_terminal(t: &str) -> Vec<String> {
+    let mut v = vec![t.to_string()];
+    match t.rsplit('/').next().unwrap_or(t) {
+        "kitty" | "foot" => {}
+        "gnome-terminal" | "kgx" | "ptyxis" => v.push("--".into()),
+        "xfce4-terminal" => v.push("-x".into()),
+        "wezterm" => v.extend(["start".into(), "--".into()]),
+        _ => v.push("-e".into()),
+    }
+    v
 }
 
 /// Launches started through [`launch`], oldest first: (program, files, when). The app
@@ -543,6 +552,16 @@ mod tests {
         let l = &lines[0];
         // whatever terminal is found (if any), the command comes last
         assert_eq!(&l[l.len() - 2..], ["vim", "/x"]);
+    }
+
+    #[test]
+    fn a_program_is_run_in_each_terminal_its_own_way() {
+        let of = |t: &str| in_terminal(t).join("|");
+        assert_eq!(of("gnome-terminal"), "gnome-terminal|--");
+        assert_eq!(of("/usr/bin/konsole"), "/usr/bin/konsole|-e");
+        assert_eq!(of("xfce4-terminal"), "xfce4-terminal|-x");
+        assert_eq!(of("wezterm"), "wezterm|start|--");
+        assert_eq!(of("kitty"), "kitty");
     }
 
     #[test]

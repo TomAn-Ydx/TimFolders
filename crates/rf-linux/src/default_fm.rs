@@ -177,7 +177,8 @@ fn desktop_entry(exe: &str) -> String {
 /// Whether the package installed rfiles' own icon (`hicolor/…/apps/rfiles.*`): this
 /// entry replaces the package's (same name), so it should look the same.
 fn icon_installed() -> bool {
-    let dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    // (set but empty is the same as not set, as the XDG spec says)
+    let dirs = std::env::var("XDG_DATA_DIRS").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     dirs.split(':').filter(|d| !d.is_empty()).any(|d| {
         let hicolor = Path::new(d).join("icons/hicolor");
         hicolor.join("scalable/apps/rfiles.svg").exists() || hicolor.join("256x256/apps/rfiles.png").exists()

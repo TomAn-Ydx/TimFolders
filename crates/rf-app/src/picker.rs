@@ -1212,6 +1212,7 @@ fn button(id: &'static str, label: String, primary: bool, p: &Palette) -> Statef
 
 impl Render for PickerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::settings::apply_text_size(window);
         let p = Palette::for_window(window);
         // the box follows the list while the user is not typing in it
         if !self.editing_address {

@@ -36,6 +36,8 @@ impl Location {
             "::{645ff040-5081-101b-9f08-00aa002f954e}" | "shell:recyclebinfolder" | "shell:::{645ff040-5081-101b-9f08-00aa002f954e}" => {
                 Some(Location::RecycleBin)
             }
+            // (the Settings page, as a saved session names it)
+            "rfiles:settings" => Some(Location::Settings),
             _ => None,
         }
     }

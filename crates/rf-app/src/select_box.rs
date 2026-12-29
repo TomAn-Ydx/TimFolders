@@ -392,6 +392,7 @@ impl SelectView {
 
 impl Render for SelectView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::settings::apply_text_size(window);
         let p = Palette::for_window(window);
         let mut list = v_flex().id("select-list").size_full().overflow_y_scroll().track_scroll(&self.scroll);
         if self.shown.is_empty() {
