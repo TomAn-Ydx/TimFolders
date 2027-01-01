@@ -455,6 +455,22 @@ impl FolderView {
         let d = dir.to_path_buf();
         if mp.pin {
             v.push(Item::action(t!("Pin to sidebar"), icon(L::Pin), act(me, move |v, _, cx| v.pin(d.clone(), cx))));
+            // the current folder sits on a network place (kio-fuse / gvfs, or a URL not mounted
+            // yet): keep it in the sidebar's Network section across sessions as its desktop
+            // bookmark (the file Dolphin's "Add a network location" writes to), by its URL
+            if let Some(url) = rf_linux::remote::pin_url(dir) {
+                let d = dir.to_path_buf();
+                let pinned = crate::places::bookmarked(&url);
+                let ic = if pinned { L::PinOff } else { L::Pin };
+                let label = if pinned { t!("Unpin from network") } else { t!("Pin to network") };
+                v.push(Item::action(label, icon(ic), act(me, move |v, _, cx| {
+                    if pinned {
+                        v.unpin_network(d.clone(), cx);
+                    } else {
+                        v.pin_network(d.clone(), cx);
+                    }
+                })));
+            }
         }
         if mp.copy_path {
             v.push(Item::action(t!("Copy path"), icon(L::ClipboardCopy), act(me, |v, _, cx| v.copy_path(cx))));
@@ -933,8 +949,16 @@ fn split_shell_items(me: &Me, session: u64, shell: Vec<ShellItem>, background: b
     let more = to_items(me, session, &tidy(more_src), cx);
 
     let open_with = match open_with {
-        Some(v) => Pending::Ready(Rc::new(to_items(me, session, &tidy(v), cx))),
-        None => Pending::Ready(Rc::new(vec![Item::action(t!("Choose another app"), icon(L::LayoutGrid), act(me, |v, _, cx| v.open_with(cx)))])),
+        Some(v) => {
+            let mut items = to_items(me, session, &tidy(v), cx);
+            items.push(Item::Separator);
+            items.push(Item::action(t!("Pick Another App"), icon(L::LayoutGrid), act(me, |v, _, cx| v.open_with(cx))));
+            Pending::Ready(Rc::new(items))
+        }
+        None => Pending::Ready(Rc::new(vec![
+            Item::action(t!("Choose another app"), icon(L::LayoutGrid), act(me, |v, _, cx| v.open_with(cx))),
+            Item::action(t!("Pick Another App"), icon(L::LayoutGrid), act(me, |v, _, cx| v.open_with(cx))),
+        ])),
     };
     let new = match new.filter(|_| background) {
         Some(v) => {

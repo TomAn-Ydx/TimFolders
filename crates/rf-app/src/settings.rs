@@ -551,6 +551,26 @@ impl Default for ColumnPrefs {
     }
 }
 
+/// The Trash page's column widths — Name, plus Original location, Date deleted and Size —
+/// dragged in the header, kept between sessions like the details view's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecyclePrefs {
+    /// Width (px) of the Name column; dragged on its header's right edge.
+    pub name_width: u16,
+    /// Widths (px) of Original location, Date deleted and Size; dragged in the header.
+    pub widths: [u16; 3],
+}
+
+impl Default for RecyclePrefs {
+    fn default() -> Self {
+        Self {
+            name_width: 180,
+            widths: [260, 130, 90],
+        }
+    }
+}
+
 /// Where the quick search's "search the web" row sends the query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -744,6 +764,11 @@ pub struct Settings {
     pub session_tab_marks: Vec<SessionTabMark>,
     /// User pins. `None` = the default known folders.
     pub pinned: Option<Vec<PathBuf>>,
+    /// Network URLs hidden from the Network section ("Unpin from network"): their desktop
+    /// bookmarks are removed at the source, and the URL stays listed here so the row does not
+    /// come back on the next start (a restored tab remounts it). Pinning the location again
+    /// takes it out of the list.
+    pub hidden_network: Vec<String>,
     /// Folder aliases: `@name` in the address box (Files' folder aliases).
     pub folder_aliases: std::collections::BTreeMap<String, PathBuf>,
     /// Closing the last window keeps rfiles in the notification area (Files' "leave app
@@ -886,6 +911,9 @@ pub struct Settings {
     /// Files before folders (ignored while `folders_first` is on).
     pub files_first: bool,
     pub columns: ColumnPrefs,
+    /// The Trash page's column widths, kept between sessions.
+    #[serde(default)]
+    pub recycle: RecyclePrefs,
 
     // ---- Files & folders
     pub show_system_files: bool,
@@ -1053,6 +1081,7 @@ impl Default for Settings {
             session_active: 0,
             session_tab_marks: Vec::new(),
             pinned: None,
+            hidden_network: Vec::new(),
             folder_aliases: Default::default(),
             run_in_background: false,
             instance_mode: InstanceMode::default(),
@@ -1117,6 +1146,7 @@ impl Default for Settings {
             folders_first: true,
             files_first: false,
             columns: ColumnPrefs::default(),
+            recycle: RecyclePrefs::default(),
             show_system_files: false,
             show_dot_files: true,
             addr_show_dot_files: true,
@@ -1716,6 +1746,22 @@ mod tests {
         assert!(text.contains("name_width"), "{text}");
         let back = super::Settings::parse_lenient(&text).unwrap();
         assert_eq!(back.columns.name_width, 180);
+    }
+
+    /// The Trash's column widths load with their defaults and survive a round trip through
+    /// the settings file.
+    #[test]
+    fn recycle_widths_default_and_round_trip() {
+        let s = super::Settings::parse_lenient("").unwrap();
+        assert_eq!(s.recycle, super::RecyclePrefs::default());
+        let text = toml::to_string(&s).unwrap();
+        assert!(text.contains("name_width"), "{text}");
+        let back = super::Settings::parse_lenient(&text).unwrap();
+        assert_eq!(back.recycle, s.recycle);
+        // …and a dragged width comes back as it was set
+        let dragged = super::Settings::parse_lenient("[recycle]\nname_width = 240\nwidths = [300, 140, 95]\n").unwrap();
+        assert_eq!(dragged.recycle.name_width, 240);
+        assert_eq!(dragged.recycle.widths, [300, 140, 95]);
     }
 
     #[test]

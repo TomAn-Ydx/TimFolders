@@ -7,6 +7,7 @@
 //! Blocking (a mount waits for the server, and maybe a password prompt): off the UI thread.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow, bail};
@@ -85,16 +86,23 @@ pub fn mount(text: &str) -> anyhow::Result<PathBuf> {
     }
     // already open (signed in earlier this session): kio-fuse would ask for the password again
     if let Some(p) = existing_kio_mount(&url) {
+        note_session_mount(&p);
         return Ok(p);
     }
     let kio = match kio_fuse(&url) {
-        Ok(p) => return Ok(p),
+        Ok(p) => {
+            note_session_mount(&p);
+            return Ok(p);
+        }
         Err(e) if e.is::<Missing>() => e,
         // kio-fuse is there and answered: its answer stands
         Err(e) => return Err(e),
     };
     match gvfs(&url) {
-        Ok(p) => Ok(p),
+        Ok(p) => {
+            note_session_mount(&p);
+            Ok(p)
+        }
         Err(g) => {
             log::info!("kio-fuse: {kio:#}; gvfs: {g:#}");
             match (kio.downcast_ref::<Missing>(), g.downcast_ref::<Missing>()) {
@@ -203,6 +211,27 @@ pub fn display_url(local: &Path) -> Option<String> {
     Some(out)
 }
 
+/// The URL a folder is pinned as: a folder inside a kio-fuse / gvfs mount as its mount's URL, a
+/// network location not mounted yet as itself (the menu offers the pin even while a login is
+/// missing). KDE Connect folders: None. Other paths: None.
+pub fn pin_url(local: &Path) -> Option<String> {
+    if let Some(url) = display_url(local) {
+        return (!url.starts_with("kdeconnect://")).then_some(url);
+    }
+    let url = to_url(&local.to_string_lossy())?;
+    (!url.starts_with("kdeconnect://")).then_some(url)
+}
+
+/// Whether a failure to mount means the server wants a (different) login: kio-fuse wraps the
+/// mount job's answer as "KIOFuse failed to mount <url>: <error>", and KIO's password prompt
+/// has nowhere to show from kio-fuse — a missing login or a refused one comes back as
+/// "Operation cancelled" (the prompt), EPERM / "Operation not permitted" (SMB refusing an
+/// anonymous or wrong login), "Access denied", "Authentication failed", …
+fn is_login_error(msg: &str) -> bool {
+    let m = msg.to_ascii_lowercase();
+    ["cancelled", "canceled", "not permitted", "denied", "authentication", "password", "logon"].iter().any(|p| m.contains(p))
+}
+
 /// The server wants a (different) user name and password: ask, then [`with_login`].
 #[derive(Debug)]
 pub struct NeedsLogin;
@@ -242,6 +271,51 @@ fn encode(s: &str) -> String {
 
 fn decode(s: &str) -> String {
     rf_core::uri::decode_str(s)
+}
+
+/// Network locations opened this session: (URL without password, local folder). kio-fuse
+/// has no call listing its mounts, so the app notes what it opened; [`session_mounts`]
+/// drops the entries whose mount folder is gone (a kio-fuse restart picks a new one).
+static SESSION_MOUNTS: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
+
+fn session() -> std::sync::MutexGuard<'static, Vec<(String, PathBuf)>> {
+    SESSION_MOUNTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Notes a folder [`mount`] opened (a kio-fuse or gvfs network place) for the sidebar's
+/// Network section, by its URL without the password.
+fn note_session_mount(path: &Path) {
+    let Some(url) = display_url(path) else { return };
+    if url.starts_with("kdeconnect://") {
+        return;
+    }
+    let mut list = session();
+    list.retain(|(_, p)| p != path);
+    list.push((url, path.to_path_buf()));
+}
+
+/// The network locations opened this session, for the sidebar's Network section.
+pub fn session_mounts() -> Vec<(String, PathBuf)> {
+    let run_dir = PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }));
+    // which top folders are still there (a kio-fuse restart renames its own): listing
+    // /run/user/<uid> never touches a FUSE mount itself, so it cannot stall on a dead server
+    let alive: Vec<String> = match std::fs::read_dir(&run_dir) {
+        Ok(d) => d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(),
+        // no listing: nothing to go by, keep what is noted
+        Err(_) => return session().clone(),
+    };
+    let mut list = session();
+    prune_gone(&mut list, &run_dir, &alive);
+    list.clone()
+}
+
+/// Drops the entries whose top folder under the run directory is no longer in `alive`.
+fn prune_gone(list: &mut Vec<(String, PathBuf)>, run_dir: &Path, alive: &[String]) {
+    list.retain(|(_, p)| match p.strip_prefix(run_dir).ok().and_then(|rest| rest.components().next()) {
+        Some(top) => alive.iter().any(|a| a == top.as_os_str().to_str().unwrap_or_default()),
+        // not under the run directory: nothing to go by
+        None => true,
+    });
 }
 
 /// The layer isn't installed (as opposed to: it failed).
@@ -291,8 +365,9 @@ fn kio_fuse(url: &str) -> anyhow::Result<PathBuf> {
     let reply = conn.call_method(Some("org.kde.KIOFuse"), "/org/kde/KIOFuse", Some("org.kde.KIOFuse.VFS"), "mountUrl", &(url,));
     let path: String = match reply {
         Ok(m) => m.body().deserialize()?,
-        // KIO's password prompt has nowhere to show from kio-fuse: it reports "cancelled"
-        Err(zbus::Error::MethodError(_, Some(msg), _)) if msg.contains("Operation cancelled") => return Err(NeedsLogin.into()),
+        // KIO's password prompt has nowhere to show from kio-fuse, and the server's refusal
+        // of a missing or wrong login fails the mount itself: both mean ask for a login
+        Err(zbus::Error::MethodError(_, Some(msg), _)) if is_login_error(&msg) => return Err(NeedsLogin.into()),
         Err(zbus::Error::MethodError(_, Some(msg), _)) => bail!("{msg}"),
         Err(e) => return Err(e.into()),
     };
@@ -418,11 +493,56 @@ mod tests {
     }
 
     #[test]
+    fn pin_urls() {
+        let run = format!("/run/user/{}", unsafe { libc::getuid() });
+        // a folder inside a mount pins as the mount's URL
+        let kio = PathBuf::from(format!("{run}/kio-fuse-AbCdEf/smb/tim@host/tim/sub"));
+        assert_eq!(pin_url(&kio).as_deref(), Some("smb://tim@host/tim/sub"));
+        // a URL not mounted yet pins as itself (the menu offers it before a login)
+        assert_eq!(pin_url(Path::new("smb://tim@host/tim")).as_deref(), Some("smb://tim@host/tim"));
+        // nothing network-like: no pin
+        assert_eq!(pin_url(Path::new("/home/me")), None);
+        // KDE Connect: no pin
+        let id = "b0d81c3c6b914a0593a81c6e59161a8e";
+        assert_eq!(pin_url(&PathBuf::from(format!("{run}/{id}/DCIM"))), None);
+        assert_eq!(pin_url(Path::new(&format!("kdeconnect://{id}"))), None);
+    }
+
+    #[test]
     fn logins() {
         assert_eq!(with_login("smb://nas/media/x", "me", "p@ss:/1").as_deref(), Some("smb://me:p%40ss%3A%2F1@nas/media/x"));
         assert_eq!(with_login("smb://old:x@nas/media", "new", "").as_deref(), Some("smb://new@nas/media"));
         assert_eq!(with_login(r"\\nas", "me", "pw").as_deref(), Some("smb://me:pw@nas"));
         assert_eq!(login_user("sftp://jo%20e@host/x").as_deref(), Some("jo e"));
         assert_eq!(login_user("smb://nas/x"), None);
+    }
+
+    #[test]
+    fn login_errors() {
+        // kio-fuse wraps the mount job's answer: "KIOFuse failed to mount <url>: <error>"
+        assert!(is_login_error("KIOFuse failed to mount smb://192.168.1.62/tim: Operation not permitted"));
+        assert!(is_login_error("KIOFuse failed to mount smb://nas/x: Operation cancelled"));
+        assert!(is_login_error("KIOFuse failed to mount smb://nas/x: Operation canceled"));
+        assert!(is_login_error("KIOFuse failed to mount smb://nas/x: Access denied"));
+        assert!(is_login_error("gio: smb://nas/x: Password required"));
+        assert!(is_login_error("KIOFuse failed to mount smb://nas/x: Authentication failed"));
+        // a server that is not there, or a local problem: no login would help
+        assert!(!is_login_error("KIOFuse failed to mount smb://nas/x: Host is down"));
+        assert!(!is_login_error("KIOFuse failed to mount smb://nas/x: Connection refused"));
+        assert!(!is_login_error("KIOFuse failed to mount smb://nas/x: No space left on device"));
+    }
+
+    #[test]
+    fn session_mounts_prune_when_their_mount_is_gone() {
+        let run = PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }));
+        let mut list = vec![
+            ("smb://nas/media".to_string(), run.join("kio-fuse-aaa/nas/media")),
+            ("smb://nas/old".to_string(), run.join("kio-fuse-bbb/nas/old")),
+            ("/mnt/local".to_string(), PathBuf::from("/mnt/local")),
+        ];
+        prune_gone(&mut list, &run, &["kio-fuse-aaa".to_string()]);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].0, "smb://nas/media");
+        assert_eq!(list[1].1, PathBuf::from("/mnt/local"));
     }
 }

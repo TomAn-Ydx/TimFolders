@@ -168,17 +168,207 @@ fn txt_value(txt: &str, key: &str) -> Option<String> {
 
 /// (href, title) of each `<bookmark>` in an XBEL file (enough of XML for KDE's places).
 fn xbel_bookmarks(xml: &str) -> Vec<(String, String)> {
-    let unescape = |s: &str| s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
     xml.split("<bookmark ")
         .skip(1)
         .filter_map(|item| {
             let item = item.split("</bookmark>").next()?;
             let (_, r) = item.split_once("href=\"")?;
-            let href = unescape(r.split_once('"')?.0);
-            let title = item.split_once("<title>").and_then(|(_, r)| r.split_once("</title>")).map(|(t, _)| unescape(t)).unwrap_or_default();
+            let href = xbel_unescape(r.split_once('"')?.0);
+            let title = item.split_once("<title>").and_then(|(_, r)| r.split_once("</title>")).map(|(t, _)| xbel_unescape(t)).unwrap_or_default();
             Some((href, title))
         })
         .collect()
+}
+
+fn xbel_unescape(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+/// The XBEL contents without the `<bookmark>` entries whose href `same` accepts.
+fn drop_xbel_bookmarks(xml: &str, same: &dyn Fn(&str) -> bool) -> (String, bool) {
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    let mut removed = false;
+    while let Some(i) = rest.find("<bookmark ") {
+        let Some(j) = rest[i..].find("</bookmark>") else {
+            out.push_str(&rest[i..]);
+            break;
+        };
+        let end = i + j + "</bookmark>".len();
+        let href = rest[i..end].split_once("href=\"").and_then(|(_, r)| r.split_once('"')).map_or("", |(h, _)| h);
+        if same(&xbel_unescape(href)) {
+            out.push_str(&rest[..i]);
+            removed = true;
+        } else {
+            out.push_str(&rest[..end]);
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    (out, removed)
+}
+
+fn xbel_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// The XBEL contents with the `<bookmark>` of `url`'s title replaced by `new_name` (a
+/// bookmark without a title gets one).
+fn rename_xbel_bookmarks(xml: &str, url: &str, new_name: &str) -> (String, bool) {
+    let same = |href: &str| crate::remote::to_url(href).is_some_and(|u| u.trim_end_matches('/') == url.trim_end_matches('/'));
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    let mut renamed = false;
+    while let Some(i) = rest.find("<bookmark ") {
+        let Some(j) = rest[i..].find("</bookmark>") else {
+            out.push_str(&rest[i..]);
+            break;
+        };
+        let end = i + j + "</bookmark>".len();
+        let block = &rest[i..end];
+        let href = block.split_once("href=\"").and_then(|(_, r)| r.split_once('"')).map_or("", |(h, _)| h);
+        if same(&xbel_unescape(href)) {
+            let esc = xbel_escape(new_name);
+            let block = match block.split_once("<title>").and_then(|(b, a)| a.split_once("</title>").map(|(_, t)| (b, t))) {
+                Some((before, tail)) => format!("{before}<title>{esc}</title>{tail}"),
+                None => match block.split_once('>') {
+                    Some((open, tail)) => format!("{open}><title>{esc}</title>{tail}"),
+                    None => block.to_string(),
+                },
+            };
+            out.push_str(&rest[..i]);
+            out.push_str(&block);
+            renamed = true;
+        } else {
+            out.push_str(&rest[..end]);
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    (out, renamed)
+}
+
+/// Renames the bookmark of `url` in the desktop's network bookmark files (the title in KDE's
+/// `user-places.xbel`, the name after the href in GTK's `bookmarks`), so the sidebar's Network
+/// section and every other app show the new name. True when either file held it.
+pub fn rename_bookmark(url: &str, new_name: &str) -> std::io::Result<bool> {
+    let same = |href: &str| crate::remote::to_url(href).is_some_and(|u| u.trim_end_matches('/') == url.trim_end_matches('/'));
+    let mut renamed = false;
+    if let Some(p) = dirs::data_dir().map(|d| d.join("user-places.xbel")) {
+        if let Ok(xml) = std::fs::read_to_string(&p) {
+            let (out, had) = rename_xbel_bookmarks(&xml, url, new_name);
+            if had {
+                std::fs::write(&p, out)?;
+                renamed = true;
+            }
+        }
+    }
+    if let Some(p) = dirs::config_dir().map(|c| c.join("gtk-3.0/bookmarks")) {
+        if let Ok(text) = std::fs::read_to_string(&p) {
+            let lines: Vec<&str> = text.lines().collect();
+            let out: Vec<String> = lines
+                .iter()
+                .map(|l| {
+                    let href = l.split_once(' ').map_or(*l, |(h, _)| h);
+                    if same(href) { format!("{href} {new_name}") } else { l.to_string() }
+                })
+                .collect();
+            if out.iter().zip(lines.iter()).any(|(o, l)| o != l) {
+                std::fs::write(&p, format!("{}\n", out.join("\n")))?;
+                renamed = true;
+            }
+        }
+    }
+    Ok(renamed)
+}
+
+fn href_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('"', "&quot;")
+}
+
+/// The XBEL contents with a `<bookmark>` for `url` under `name` added just before `</xbel>`
+/// (appended when the file has no closing tag).
+fn add_xbel_bookmark(xml: &str, url: &str, name: &str) -> String {
+    let entry = format!(r#" <bookmark href="{}"><title>{}</title></bookmark>"#, href_escape(url), xbel_escape(name));
+    match xml.find("</xbel>") {
+        Some(i) => format!("{}{entry}\n{}", &xml[..i], &xml[i..]),
+        None => format!("{}\n{entry}\n", xml.trim_end()),
+    }
+}
+
+/// Adds `url` as a network bookmark under `name` to the desktop's bookmark files — the very
+/// files Dolphin's "Add a network location" writes to (KDE's `user-places.xbel`, GTK's
+/// `bookmarks`) — so the location shows everywhere and stays across sessions. True when a new
+/// bookmark was written; false when the URL is bookmarked already (its title stays, Properties
+/// renames it). Neither file there yet: KDE's is started with this bookmark alone.
+pub fn add_bookmark(url: &str, name: &str) -> std::io::Result<bool> {
+    let same = |href: &str| crate::remote::to_url(href).is_some_and(|u| u.trim_end_matches('/') == url.trim_end_matches('/'));
+    let xbel_path = dirs::data_dir().map(|d| d.join("user-places.xbel"));
+    if let Some(p) = &xbel_path
+        && let Ok(xml) = std::fs::read_to_string(p)
+    {
+        if xbel_bookmarks(&xml).iter().any(|(h, _)| same(h)) {
+            return Ok(false);
+        }
+        std::fs::write(p, add_xbel_bookmark(&xml, url, name))?;
+        return Ok(true);
+    }
+    if let Some(p) = dirs::config_dir().map(|c| c.join("gtk-3.0/bookmarks"))
+        && let Ok(text) = std::fs::read_to_string(&p)
+    {
+        if text.lines().any(|l| same(l.split_once(' ').map_or(l, |(h, _)| h))) {
+            return Ok(false);
+        }
+        let mut out = text;
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&format!("{url} {name}\n"));
+        std::fs::write(&p, out)?;
+        return Ok(true);
+    }
+    // neither file: start KDE's with this bookmark alone (Dolphin reads it from there)
+    if let Some(p) = xbel_path.filter(|p| !p.exists()) {
+        let entry = format!(r#" <bookmark href="{}"><title>{}</title></bookmark>"#, href_escape(url), xbel_escape(name));
+        std::fs::write(&p, format!("<!DOCTYPE xbel>\n<xbel version=\"1.0\">\n{entry}\n</xbel>\n"))?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Removes the bookmark of `url` from the desktop's network bookmark files (KDE's
+/// `user-places.xbel`, Dolphin's places; GTK's `bookmarks`), so the location is gone from
+/// Network everywhere, not just here. True when either file held it.
+pub fn remove_bookmark(url: &str) -> std::io::Result<bool> {
+    let same = |href: &str| crate::remote::to_url(href).is_some_and(|u| u.trim_end_matches('/') == url.trim_end_matches('/'));
+    let mut removed = false;
+    if let Some(p) = dirs::data_dir().map(|d| d.join("user-places.xbel")) {
+        if let Ok(xml) = std::fs::read_to_string(&p) {
+            let (out, had) = drop_xbel_bookmarks(&xml, &same);
+            if had {
+                std::fs::write(&p, out)?;
+                removed = true;
+            }
+        }
+    }
+    if let Some(p) = dirs::config_dir().map(|c| c.join("gtk-3.0/bookmarks")) {
+        if let Ok(text) = std::fs::read_to_string(&p) {
+            let lines: Vec<&str> = text.lines().collect();
+            let keep: Vec<&str> = lines
+                .iter()
+                .copied()
+                .filter(|l| {
+                    let href = l.split_once(' ').map_or(*l, |(h, _)| h);
+                    !same(href)
+                })
+                .collect();
+            if keep.len() != lines.len() {
+                std::fs::write(&p, format!("{}\n", keep.join("\n")))?;
+                removed = true;
+            }
+        }
+    }
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -205,6 +395,59 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!(s[0], ("Films".to_string(), std::path::PathBuf::from("smb://nas/media")));
         assert_eq!(s[1], ("Photos".to_string(), std::path::PathBuf::from("smb://nas/photos")));
+    }
+
+    #[test]
+    fn drops_the_bookmark_it_finds_and_keeps_the_rest() {
+        let xml = r#"<xbel><bookmark href="smb://nas/media"><title>Films</title></bookmark>
+<bookmark href="smb://nas/other"><title>Other</title></bookmark></xbel>"#;
+        let (out, had) = super::drop_xbel_bookmarks(xml, &|h| crate::remote::to_url(h).is_some_and(|u| u == "smb://nas/media"));
+        assert!(had);
+        assert!(!out.contains("media"));
+        assert!(out.contains("Other"));
+        // the remainder still parses to exactly the other bookmark
+        assert_eq!(super::xbel_bookmarks(&out).len(), 1);
+        // nothing matching: unchanged
+        let (out2, had2) = super::drop_xbel_bookmarks(xml, &|_| false);
+        assert!(!had2);
+        assert_eq!(out2, xml);
+    }
+
+    #[test]
+    fn renames_the_bookmark_it_finds() {
+        let xml = r#"<xbel><bookmark href="smb://nas/media"><title>Films</title></bookmark>
+<bookmark href="smb://nas/other"><title>Other</title></bookmark></xbel>"#;
+        let (out, had) = super::rename_xbel_bookmarks(xml, "smb://nas/media", "My & Co");
+        assert!(had);
+        assert!(out.contains("<title>My &amp; Co</title>"));
+        assert!(!out.contains("Films"));
+        assert!(out.contains("Other"));
+        // the renamed file still parses, with the new title
+        let b = super::xbel_bookmarks(&out);
+        assert_eq!(b[0], ("smb://nas/media".to_string(), "My & Co".to_string()));
+        // a bookmark without a title gets one
+        let (out2, had2) = super::rename_xbel_bookmarks(r#"<xbel><bookmark href="smb://nas/x"></bookmark></xbel>"#, "smb://nas/x", "X");
+        assert!(had2);
+        assert!(out2.contains("<title>X</title>"));
+        assert_eq!(super::xbel_bookmarks(&out2)[0], ("smb://nas/x".to_string(), "X".to_string()));
+    }
+
+    #[test]
+    fn adds_the_bookmark_to_the_places_file() {
+        let xml = r#"<xbel><bookmark href="smb://nas/media"><title>Films</title></bookmark>
+</xbel>"#;
+        let out = super::add_xbel_bookmark(xml, "smb://nas/photos", "My & Co");
+        // the new bookmark is in, the old one kept, and the file still parses to both
+        let b = super::xbel_bookmarks(&out);
+        assert_eq!(b.len(), 2);
+        assert_eq!(b[1], ("smb://nas/photos".to_string(), "My & Co".to_string()));
+        assert!(out.contains("<title>Films</title>"));
+        // a URL with nothing else in the file
+        let out2 = super::add_xbel_bookmark("<xbel></xbel>", "smb://nas/x", "X");
+        assert_eq!(super::xbel_bookmarks(&out2).len(), 1);
+        // and it shows as a shortcut once read back
+        let s = super::shortcuts_from(&out, "");
+        assert!(s.iter().any(|(n, u)| n == "My & Co" && u == std::path::Path::new("smb://nas/photos")));
     }
 
     #[test]

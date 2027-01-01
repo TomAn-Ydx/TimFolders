@@ -265,6 +265,10 @@ pub fn main() {
         // SVGs contain a broken circle that usvg skips. Everything else keeps the level.
         .filter_module("usvg", log::LevelFilter::Error)
         .filter_module("gpui::text_system", log::LevelFilter::Error)
+        // zbus::proxy warns when a portal request's properties cache can't be populated
+        // (the object may have already been cleaned up). This is harmless: the portal
+        // request still works, just without property change notifications.
+        .filter_module("zbus::proxy", log::LevelFilter::Error)
         .init();
     start_mark("logging");
 

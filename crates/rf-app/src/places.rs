@@ -81,6 +81,74 @@ pub struct Recent {
     pub is_dir: bool,
 }
 
+/// Whether two network URLs stand for the same location (a trailing slash makes no
+/// difference: `smb://nas/media` and `smb://nas/media/`).
+pub(crate) fn same_net_url(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/') == b.trim_end_matches('/')
+}
+
+/// A network URL as a sidebar name: the last folder of its URL (`smb://tim@host/tim/media` →
+/// `media`), the server when the URL has no path (`smb://host` → `host`). The Properties window
+/// of the folder shows the same name and renames it.
+pub(crate) fn net_url_name(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let last = path.split('/').filter(|s| !s.is_empty()).next_back().unwrap_or("");
+    if !last.is_empty() {
+        return last.to_string();
+    }
+    authority.rsplit_once('@').map_or(authority, |(_, h)| h).to_string()
+}
+
+/// The host of a network URL (scheme, `user@` credentials and `:port` taken off, lower case),
+/// so a discovered server can be kept from standing next to a saved location on the same
+/// machine: the machine shows once, under its saved row.
+pub(crate) fn url_host(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '\\']).next()?;
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    // an IPv6 literal keeps its brackets' inside
+    let host = match host.strip_prefix('[') {
+        Some(rest) => rest.split_once(']').map_or(host, |(h, _)| h),
+        None => host.split(':').next().unwrap_or(host),
+    };
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
+/// Whether `url` is one of the desktop's network bookmarks (KDE's `user-places.xbel` and
+/// GTK's `bookmarks` — the files Dolphin's "Add a network location" writes to). The bookmark
+/// files are the one and only storage of the Network section's pinned locations.
+pub(crate) fn bookmarked(url: &str) -> bool {
+    rf_linux::network::network_shortcuts().iter().any(|(_, t)| same_net_url(&t.to_string_lossy(), url))
+}
+
+/// "Pin to network": the location's desktop bookmark, under the URL's last folder name when
+/// it is not bookmarked yet (Properties renames it after). Brings the URL back out of
+/// `hidden_network` ("Unpin from network"'s list). True when a bookmark was written.
+pub(crate) fn pin_network(url: &str, cx: &mut gpui::App) -> std::io::Result<bool> {
+    let added = rf_linux::network::add_bookmark(url, &net_url_name(url))?;
+    let hidden = cx
+        .try_global::<crate::settings::Settings>()
+        .is_some_and(|s| s.hidden_network.iter().any(|h| same_net_url(h, url)));
+    if hidden {
+        crate::settings::update(cx, |s| s.hidden_network.retain(|h| !same_net_url(h, url)));
+    }
+    Ok(added)
+}
+
+/// "Unpin from network": the reverse of [`pin_network`] — the desktop bookmark is removed at
+/// its source, and the URL goes into `hidden_network` so the row stays gone on the next start
+/// (a restored tab would remount it).
+pub(crate) fn unpin_network(url: &str, cx: &mut gpui::App) -> std::io::Result<()> {
+    rf_linux::network::remove_bookmark(url)?;
+    crate::settings::update(cx, |s| {
+        if !s.hidden_network.iter().any(|h| same_net_url(h, url)) {
+            s.hidden_network.push(url.to_string());
+        }
+    });
+    Ok(())
+}
+
 /// Notes a sidebar load that overran (more than 400 ms): to stderr and to `startup-times.log`
 /// under the data folder, so a slow launch — a hung cloud mount in the recent list, a busy
 /// UDisks — can be pinned down after the fact. Silent while things are fast.
@@ -392,7 +460,9 @@ pub struct Places {
     /// files would otherwise come up empty when the newest visits are all files).
     pub recent_files: Vec<Recent>,
     pub recent_dirs: Vec<Recent>,
-    /// Network locations ("Add a network location" shortcuts): (name, target).
+    /// Network locations ("Add a network location" shortcuts): (name, target). The one and
+    /// only storage of the Network section's saved rows — "Pin to network" writes the
+    /// bookmark, Properties renames it.
     pub network: Vec<(String, std::path::PathBuf)>,
     /// File servers announcing themselves on the local network (Avahi), looked for after
     /// each refresh and every minute, apart from the rest (it takes a second or two).
@@ -415,8 +485,31 @@ pub struct Places {
     _kde_task: Option<Task<()>>,
 }
 
+/// Every window's sidebar entity, so a change made in a dialog (a bookmark renamed or removed
+/// in Properties) can refresh them right away instead of waiting for the next one.
+static SIDEBARS: std::sync::OnceLock<std::sync::Mutex<Vec<gpui::WeakEntity<Places>>>> = std::sync::OnceLock::new();
+
+fn sids() -> &'static std::sync::Mutex<Vec<gpui::WeakEntity<Places>>> {
+    SIDEBARS.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
 impl Places {
+    /// Refreshes every window's sidebar (a network bookmark changed in Properties).
+    pub(crate) fn refresh_all(cx: &mut App) {
+        let mut list = sids().lock().unwrap_or_else(|e| e.into_inner());
+        list.retain(|w| w.upgrade().is_some());
+        for w in list.iter() {
+            if let Some(e) = w.upgrade() {
+                let _ = e.update(cx, |p, cx| p.refresh(cx));
+            }
+        }
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
+        // remember this sidebar so dialogs (Properties) can refresh it after a bookmark change
+        let mut list = sids().lock().unwrap_or_else(|e| e.into_inner());
+        list.push(cx.entity().downgrade());
+        drop(list);
         let mut this =
             Self {
                 drives: Vec::new(),
@@ -837,5 +930,15 @@ mod tests {
         // no usable time: still listed, oldest
         let r = super::recent_from_xbel(r#"<bookmark href="file:///a"/><bookmark href="file:///b" modified="2026-01-01T00:00:00Z"/>"#, 10, |_| Some(false));
         assert_eq!(r.iter().map(|r| r.used_ms == 0).collect::<Vec<_>>(), [false, true]);
+    }
+
+    #[test]
+    fn net_url_names() {
+        assert_eq!(super::net_url_name("smb://tim@192.168.1.62/tim"), "tim");
+        assert_eq!(super::net_url_name("smb://nas/media/"), "media");
+        assert_eq!(super::net_url_name("smb://nas"), "nas");
+        assert_eq!(super::net_url_name("smb://host/homes/tim/Clonezilla"), "Clonezilla");
+        assert!(super::same_net_url("smb://nas/media", "smb://nas/media/"));
+        assert!(!super::same_net_url("smb://nas/media", "smb://nas/photos"));
     }
 }

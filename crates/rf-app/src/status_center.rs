@@ -83,8 +83,8 @@ pub struct OpState {
     work_total: u64,
     /// The last work value seen, to keep the samples monotonic.
     last_work: f64,
-    /// The smoothed current speed (see [`speed_chart::ema_step`]).
-    ema: Option<f64>,
+    /// The current speed, averaged over the last second.
+    speed: f64,
     /// The details (speed graph) are open under this card.
     expanded: bool,
 }
@@ -152,9 +152,12 @@ pub struct OpsGlobal(pub Entity<Ops>);
 impl Global for OpsGlobal {}
 
 impl OpState {
-    /// One work tick (bytes or items) for the speed graph: a sample lands, the smoothed speed
-    /// steps, and anything older than the graph's window leaves the buffer.
-    fn push_work(&mut self, now: Instant, work: f64, unit: WorkUnit, total: u64) {
+    /// One work tick (bytes or items) for the speed graph: a sample lands at most every
+    /// `SAMPLE_INTERVAL`, the current speed is the average over the last second, and anything
+    /// older than the graph's window leaves the buffer. `now` is when the work happened (the
+    /// worker's timestamp), not when the UI happened to process the event: a batch of queued
+    /// events must not look like a burst of instant work.
+    fn push_work(&mut self, mut now: Instant, work: f64, unit: WorkUnit, total: u64) {
         if work < self.last_work {
             // a counter that went backwards (a new archive's bytes): not a speed sample
             return;
@@ -167,26 +170,22 @@ impl OpState {
         if total > 0 {
             self.work_total = total;
         }
-        let prev = self.samples.back();
-        let rate = match prev {
-            Some(p) => {
-                let dt = now.saturating_duration_since(p.t).as_secs_f64();
-                if dt <= 0.0 {
-                    f64::NAN
-                } else {
-                    (work - p.work) / dt
-                }
+        if let Some(last) = self.samples.back() {
+            if now < last.t {
+                now = last.t;
             }
-            None => 0.0,
-        };
-        if rate.is_finite() {
-            self.ema = Some(speed_chart::ema_step(self.ema, rate));
         }
-        self.samples.push_back(Sample::new(now, work));
         self.last_work = work;
-        // TEMP (speed-graph debug): the samples and the smoothed speed, every 25th push
-        if self.samples.len() % 25 == 1 {
-            crate::dbg_log(&format!("push work={work} total={total} ema={:?}", self.ema));
+        let keep = match self.samples.back() {
+            None => true,
+            Some(last) => {
+                let dt = now.saturating_duration_since(last.t).as_secs_f64();
+                // the last tick of an operation always lands, even within the interval
+                dt >= speed_chart::SAMPLE_INTERVAL || (total > 0 && work >= total as f64 && work > last.work)
+            }
+        };
+        if keep {
+            self.samples.push_back(Sample::new(now, work));
         }
         while self.samples.front().is_some_and(|s| now.saturating_duration_since(s.t).as_secs_f64() > speed_chart::KEEP) {
             self.samples.pop_front();
@@ -194,6 +193,8 @@ impl OpState {
         while self.samples.len() > speed_chart::MAX_SAMPLES {
             self.samples.pop_front();
         }
+        let speed = speed_chart::smooth_rate(self.samples.make_contiguous(), now, speed_chart::SMOOTH_WIN);
+        self.speed = speed;
     }
 
     /// A top-level source's byte tick, for the one-card-per-file view.
@@ -204,10 +205,10 @@ impl OpState {
 
 enum Ev {
     Progress(u32, u32, Option<String>),
-    /// One top-level source's tick (the per-file cards).
-    Source(rf_linux::fileops::SourceTick),
-    /// Work in real units (bytes or items), for the speed graph.
-    Work(u64, u64, WorkUnit),
+    /// One top-level source's tick (the per-file cards), stamped by the worker.
+    Source(Instant, rf_linux::fileops::SourceTick),
+    /// Work in real units (bytes or items), for the speed graph, stamped by the worker.
+    Work(Instant, u64, u64, WorkUnit),
     /// The copy thread asks about names that already exist and waits for the reply.
     Ask(Vec<rf_linux::fastcopy::Conflict>, crate::conflict_dialog::Reply),
     Done(Result<bool, String>),
@@ -531,7 +532,7 @@ fn start_with_logo_undo(
             unit: None,
             work_total: 0,
             last_work: 0.0,
-            ema: None,
+            speed: 0.0,
             logo,
             expanded: false,
         });
@@ -557,11 +558,11 @@ fn start_with_logo_undo(
     // the speed graph listens: per-source byte ticks and the whole's work in real units
     let stx = tx.clone();
     tracker.on_source = Some(Box::new(move |tick| {
-        let _ = stx.unbounded_send(Ev::Source(tick));
+        let _ = stx.unbounded_send(Ev::Source(Instant::now(), tick));
     }));
     let wtx = tx.clone();
     tracker.on_work = Some(Box::new(move |done, total, unit| {
-        let _ = wtx.unbounded_send(Ev::Work(done, total, unit));
+        let _ = wtx.unbounded_send(Ev::Work(Instant::now(), done, total, unit));
     }));
     tracker.ask = Some(ask_hook(tx.clone(), asking_cancel));
     let tracker = Arc::new(tracker);
@@ -603,13 +604,11 @@ fn start_with_logo_undo(
                             }
                             // (a single card has no per-source ticks to follow: the byte ticks
                             // only feed its speed graph)
-                            Ev::Source(tick) => {
-                                let now = Instant::now();
-                                op.push_source(now, &tick);
+                            Ev::Source(at, tick) => {
+                                op.push_source(at, &tick);
                             }
-                            Ev::Work(done, total, unit) => {
-                                let now = Instant::now();
-                                op.push_work(now, done as f64, unit, total);
+                            Ev::Work(at, done, total, unit) => {
+                                op.push_work(at, done as f64, unit, total);
                             }
                             Ev::Done(r) => {
                                 finished = true;
@@ -733,7 +732,7 @@ fn start_group(
                 unit: None,
                 work_total: 0,
                 last_work: 0.0,
-                ema: None,
+                speed: 0.0,
                 logo: Some(logo_for(moving, is_dir)),
                 expanded: false,
             });
@@ -760,7 +759,7 @@ fn start_group(
     );
     tracker.src_pause = src_pause;
     tracker.on_source = Some(Box::new(move |tick| {
-        let _ = stx.unbounded_send(Ev::Source(tick));
+        let _ = stx.unbounded_send(Ev::Source(Instant::now(), tick));
     }));
     tracker.ask = Some(ask_hook(tx.clone(), asking_cancel));
     let tracker = Arc::new(tracker);
@@ -791,12 +790,12 @@ fn start_group(
                         // the aggregate means nothing per card: each follows its own source
                         Ev::Progress(_, _, _) => {}
                         // (each card follows its own source's ticks; the whole's word adds nothing)
-                        Ev::Work(_, _, _) => {}
-                        Ev::Source(tick) => {
+                        Ev::Work(_, _, _, _) => {}
+                        Ev::Source(at, tick) => {
                             // (this group's cards only: another transfer of the same folder has
                             // its own channel — but its cards live in the same list)
                             if let Some(op) = ops.ops.iter_mut().filter(|o| ids.contains(&o.id)).find(|o| o.src.as_deref() == Some(tick.src.as_path())) {
-                                op.push_source(Instant::now(), &tick);
+                                op.push_source(at, &tick);
                                 if tick.total > 0 {
                                     op.total = 1000;
                                     op.done = (tick.done.min(tick.total) as u128 * 1000 / tick.total as u128) as u32;
@@ -972,7 +971,20 @@ fn transfer_inner(
 ) {
     // into a folder inside an archive: add to the archive (copy semantics; RAR/ISO refuse)
     if let Some((archive, inner)) = crate::archive_view::split(&dest) {
-        crate::archive_view::add_into(cx, archive, inner, sources);
+        if some_inside_archive(&sources) {
+            // members of an archive dragged into another archive's view: out of theirs first
+            take_out(cx, sources, move |real, cx| crate::archive_view::add_into(cx, archive.clone(), inner.clone(), real));
+        } else {
+            crate::archive_view::add_into(cx, archive, inner, sources);
+        }
+        return;
+    }
+    // items dragged out of an archive's folder view: their places are not files on the disk —
+    // they are taken out into `dest` (the archive stays as it is), and the copies land there
+    if some_inside_archive(&sources) {
+        // TEMP (drag-debug): the drop reached the archive-out branch
+        crate::dbg_log(&format!("drop out of archive: {} item(s) → {}", sources.len(), dest.display()));
+        transfer_from_archives(cx, sources, dest);
         return;
     }
     let verb = match kind {
@@ -1044,6 +1056,101 @@ fn transfer_inner(
         // one card per file: each follows its own progress, and the ones that have not started
         // yet wait as "Copy Pending" / "Move Pending" at 0 %
         start_group(cx, title.clone(), tip, cards, kind == Transfer::Move, work, on_done, undo_slot);
+    }
+}
+
+/// Whether any of the sources sits inside an archive (a place in its folder view, not a file
+/// on the disk — see [`crate::archive_view::split_inside`]).
+fn some_inside_archive(sources: &[std::path::PathBuf]) -> bool {
+    sources.iter().any(|p| crate::archive_view::split_inside(p).is_some())
+}
+
+/// Takes items out of the archives they sit in (in the background), then runs `then` on the
+/// UI thread with the real files. An extraction failure lands in the Status Center as a failed
+/// job of its own.
+fn take_out(cx: &mut App, sources: Vec<std::path::PathBuf>, then: impl FnOnce(Vec<std::path::PathBuf>, &mut App) + 'static) {
+    let work = cx.background_spawn({
+        let s = sources.clone();
+        async move { crate::archive_view::extract_items(&s, &|| false, &mut |_| {}) }
+    });
+    cx.spawn(async move |cx| {
+        match work.await {
+            Ok(real) => {
+                cx.update(|cx| then(real, cx));
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                cx.update(|cx| {
+                    start(cx, t!("Copying from archive:").to_string(), move |_| Err(anyhow::anyhow!(msg)))
+                });
+            }
+        }
+    })
+    .detach();
+}
+
+/// A copy or move whose sources sit inside an archive (dragged out of its folder view): the
+/// members are extracted into `dest` — the archive stays as it is, a member cannot be taken
+/// out of it — so this is a copy whatever the drop asked for. The extraction folders are only
+/// a stepping stone and are removed once the copies have landed.
+fn transfer_from_archives(cx: &mut App, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf) {
+    let inside: Vec<std::path::PathBuf> = sources
+        .iter()
+        .filter(|p| crate::archive_view::split_inside(p).is_some())
+        .cloned()
+        .collect();
+    let plain: Vec<std::path::PathBuf> = sources
+        .iter()
+        .filter(|p| crate::archive_view::split_inside(p).is_none())
+        .cloned()
+        .collect();
+    let title = format!("{} {} → {}", t!("Copying from archive:"), crate::i18n::items(sources.len()), short(&dest));
+    let tip = item_tip(&sources);
+    let s = cx.global::<crate::settings::Settings>();
+    let (fast, verify, limit) = (s.fast_file_ops, s.copy_verify.engine(), u64::from(s.copy_speed_limit) << 20);
+    start_logo_tip(cx, title, CardLogo::Archive, tip, move |t| {
+        t.set_verify(verify);
+        t.limit.store(limit, Ordering::Relaxed);
+        let cancel = t.cancel.clone();
+        let mut prog = archive_progress(&t);
+        let real = match crate::archive_view::extract_items(&inside, &|| cancel.load(Ordering::Relaxed), &mut prog) {
+            Ok(r) => r,
+            Err(e) if e.downcast_ref::<rf_archive::Cancelled>().is_some() => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        let mut all = plain.clone();
+        all.extend(real.iter().cloned());
+        let r = if fast {
+            rf_linux::fastcopy::transfer(Transfer::Copy, &all, &dest, t.clone())
+        } else {
+            fileops::transfer_tracked(Transfer::Copy, &all, &dest, t.clone())
+        };
+        // the copies have landed: the extraction folders are not needed (clean_temp would
+        // sweep up anything left behind days later)
+        clean_out_temps(&real);
+        r
+    });
+}
+
+/// Removes the temp folders `extract_items` made for `real` (best effort): each one is the
+/// direct child of the temp root the extraction went into.
+fn clean_out_temps(real: &[std::path::PathBuf]) {
+    let Ok(root) = crate::archive_view::temp_root() else { return };
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    for p in real {
+        let mut cur = p.as_path();
+        while let Some(parent) = cur.parent() {
+            if parent == root.as_path() {
+                if !dirs.iter().any(|d| d == cur) {
+                    dirs.push(cur.to_path_buf());
+                }
+                break;
+            }
+            cur = parent;
+        }
+    }
+    for d in dirs {
+        let _ = std::fs::remove_dir_all(d);
     }
 }
 
@@ -1700,12 +1807,12 @@ pub fn render_flyout(ops: &Entity<Ops>, p: &Palette, top: Pixels, cx: &App) -> O
             }
             let elapsed = x.started.elapsed().as_secs_f32();
             match x.unit {
-                Some(WorkUnit::Byte) => bytes += x.ema.unwrap_or(0.0),
-                Some(WorkUnit::Item) => items += x.ema.unwrap_or(0.0),
+                Some(WorkUnit::Byte) => bytes += x.speed,
+                Some(WorkUnit::Item) => items += x.speed,
                 None => {}
             }
             let (frac, have) = if x.work_total > 0 {
-                ((x.last_work / x.work_total as f64) as f32, x.ema.unwrap_or(0.0) > 0.0)
+                ((x.last_work / x.work_total as f64) as f32, x.speed > 0.0)
             } else if x.total > 0 {
                 ((x.done as f32 / x.total as f32).clamp(0.0, 1.0), true)
             } else {
@@ -2078,7 +2185,7 @@ fn render_group(ops: &Entity<Ops>, o: &Ops, group: &OpGroup, p: &Palette) -> Any
             let done = if is_done { c.work_total } else { (c.last_work.max(0.0) as u64).min(c.work_total) };
             bytes_done += done;
             if c.phase == OpPhase::Running && !c.paused.load(Ordering::Relaxed) {
-                byte_speed += c.ema.unwrap_or(0.0);
+                byte_speed += c.speed;
             }
         } else if c.total > 0 {
             frac_sum += if is_done { 1.0 } else { (c.done as f64 / c.total as f64).clamp(0.0, 1.0) };
@@ -2335,7 +2442,7 @@ fn render_details(op: &OpState, p: &Palette) -> AnyElement {
     let running = matches!(op.phase, OpPhase::Running | OpPhase::Pending);
     // a finished operation's curve freezes where its last sample landed
     let now = if running { Instant::now() } else { op.samples.back().map(|s| s.t).unwrap_or(op.started) };
-    let cur = if op.paused.load(Ordering::Relaxed) && matches!(op.phase, OpPhase::Running) { 0.0 } else { op.ema.unwrap_or(0.0) };
+    let cur = if op.paused.load(Ordering::Relaxed) && matches!(op.phase, OpPhase::Running) { 0.0 } else { op.speed };
     let samples: Vec<Sample> = op.samples.iter().copied().collect();
     let avg = speed_chart::average_rate(&samples);
     let (x0, _x1, pts) = speed_chart::graph_points(&samples, now, cur);
@@ -2344,14 +2451,6 @@ fn render_details(op: &OpState, p: &Palette) -> AnyElement {
     let curve: Vec<(f64, f64)> = speed_chart::catmull_rom(&pts, 8).into_iter().map(|(t, v)| (t - x0, v)).collect();
     let peak = curve.iter().fold(0.0f64, |m, (_, v)| m.max(*v));
     let (step, top) = speed_chart::axis(peak);
-    // TEMP (speed-graph debug): what the plot is asked to draw, at most twice a second
-    static LAST_LOG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0) as u64;
-    if ms - LAST_LOG.load(std::sync::atomic::Ordering::Relaxed) > 500 {
-        LAST_LOG.store(ms, std::sync::atomic::Ordering::Relaxed);
-        crate::dbg_log(&format!("draw samples={} pts={} curve={} peak={peak} top={top} cur={cur}", samples.len(), pts.len(), curve.len()));
-    }
-
     let speed_text = |v: f64| match unit {
         WorkUnit::Byte => format!("{}{}", rf_core::format::size(v.max(0.0) as u64), "/s"),
         WorkUnit::Item => format!("{:.1} {}", v.max(0.0), t!("files/s")),
@@ -2401,15 +2500,8 @@ fn render_details(op: &OpState, p: &Palette) -> AnyElement {
         y_labels.push(if v <= 1e-9 { "0".to_string() } else { y_label(v) });
         v -= step;
     }
-    // the time ticks: fixed at 0 s…35 s, every 5 s, at the same place always
-    let mut x_labels: Vec<(f32, String)> = Vec::new();
-    let mut v = 0.0;
-    while v <= speed_chart::WINDOW + 1e-9 {
-        x_labels.push(((v / speed_chart::WINDOW) as f32, format!("{}{}", v as i64, t!("s"))));
-        v += 5.0;
-    }
     let (lx, ly) = curve.last().copied().unwrap_or((0.0, 0.0));
-    let fx = ((lx / speed_chart::WINDOW) as f32).clamp(0.02, 0.98);
+    let fx = ((lx / speed_chart::WINDOW) as f32).clamp(0.0, 1.0);
     let fy = (1.0 - (ly / top).clamp(0.0, 1.0)) as f32;
 
     let plot = div()
@@ -2426,14 +2518,17 @@ fn render_details(op: &OpState, p: &Palette) -> AnyElement {
                 .w_full()
                 .h_full(),
         )
-        // the badge over the current point: the speed right now, in the reference's box
+        // the badge over the current point: the speed right now, in the reference's box.
+        // Near the edges it anchors to the point's other side so it stays inside the chart.
         .child(
             div()
                 .absolute()
-                .left(relative(fx))
                 .top(relative(fy))
-                .ml(px(-36.))
-                .mt(px(-26.))
+                .when(fx < 0.25, |d| d.left(relative(fx)))
+                .when((0.25..=0.75).contains(&fx), |d| d.left(relative(fx)).ml(px(-36.)))
+                .when(fx > 0.75, |d| d.right(relative(1.0 - fx)))
+                .when(fy < 0.28, |d| d.mt(px(4.)))
+                .when(fy >= 0.28, |d| d.mt(px(-26.)))
                 .w(px(72.))
                 .flex()
                 .justify_center()
@@ -2459,35 +2554,7 @@ fn render_details(op: &OpState, p: &Palette) -> AnyElement {
                 .text_color(p.text_secondary)
                 .children(y_labels.into_iter().map(|l| div().child(l))),
         )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0()
-                .child(plot)
-                .child(
-                    div()
-                        .relative()
-                        .h(px(14.))
-                        .text_xs()
-                        .text_color(p.text_secondary)
-                        .children(
-                            // a fixed width, centred on the tick: an absolute label may only use
-                            // the space right of its `left`, so "30s" used to wrap to "3/0/s".
-                            // The edge ticks anchor to their side instead, staying inside the row.
-                            x_labels.into_iter().map(|(f, l)| {
-                                let d = div().absolute().w(px(40.)).flex().justify_center().child(l);
-                                if f <= 0.05 {
-                                    d.left(px(0.))
-                                } else if f >= 0.95 {
-                                    d.right(px(0.))
-                                } else {
-                                    d.left(relative(f)).ml(px(-20.))
-                                }
-                            }),
-                        ),
-                ),
-        );
+        .child(v_flex().flex_1().min_w_0().gap_0().child(plot));
     v_flex().gap_1().px_3().pb_2().child(telemetry).child(chart).into_any_element()
 }
 
@@ -2616,7 +2683,7 @@ mod tests {
             unit: None,
             work_total: 0,
             last_work: 0.0,
-            ema: None,
+            speed: 0.0,
             logo: None,
             expanded: false,
         }
@@ -2632,11 +2699,11 @@ mod tests {
         op.push_work(base + Duration::from_millis(200), 3_000.0, WorkUnit::Byte, 10_000);
         assert_eq!(op.unit, Some(WorkUnit::Byte));
         assert_eq!(op.work_total, 10_000);
-        let ema = op.ema.unwrap();
-        assert!(ema > 10_000.0 && ema < 20_000.0, "the smoothed speed sits between the two: {ema}");
+        let speed = op.speed;
+        assert!(speed > 10_000.0 && speed < 20_000.0, "the averaged speed sits between the two: {speed}");
         // and the curve it draws is not flat: the two rates land at different heights
         let samples: Vec<speed_chart::Sample> = op.samples.iter().copied().collect();
-        let (_, _, pts) = speed_chart::graph_points(&samples, base + Duration::from_millis(200), ema);
+        let (_, _, pts) = speed_chart::graph_points(&samples, base + Duration::from_millis(200), speed);
         let curve = speed_chart::catmull_rom(&pts, 4);
         let heights: Vec<f64> = curve.iter().map(|&(_, v)| v).collect();
         assert!(heights.windows(2).any(|w| (w[0] - w[1]).abs() > 1.0), "the curve moves: {heights:?}");
@@ -2696,6 +2763,43 @@ mod tests {
         assert!(matches!(group_card_phase(&Ok(false), false, false), OpPhase::Cancelled));
         assert!(matches!(group_card_phase(&Ok(true), false, false), OpPhase::Done));
         assert!(matches!(group_card_phase(&stopped, false, false), OpPhase::Failed(_)));
+    }
+
+    /// A place inside an archive (dragged out of its folder view) is recognised; the archive
+    /// file itself and plain files on the disk are not.
+    #[test]
+    fn the_items_inside_an_archive_are_recognized() {
+        let base = std::env::temp_dir().join(format!("rf-sc-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("a.txt"), b"a").unwrap();
+        let zip = base.join("arsiv.zip");
+        rf_archive::compress(&[base.join("a.txt")], &zip, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
+        // the archive file and the plain file stand on the disk
+        assert!(!super::some_inside_archive(&[zip.clone(), base.join("a.txt")]));
+        // a place inside the archive is not a file on the disk
+        assert!(super::some_inside_archive(&[zip.join("a.txt")]));
+        assert!(super::some_inside_archive(&[base.join("a.txt"), zip.join("a.txt")]));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The stepping-stone folders of an extraction out of an archive are removed once the
+    /// copies have landed; anything outside the temp root is left alone.
+    #[test]
+    fn the_extraction_folders_are_removed_once_the_copies_landed() {
+        let root = crate::archive_view::temp_root().unwrap();
+        let dir = root.join(format!("arsiv-{:#x}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("alt")).unwrap();
+        std::fs::write(dir.join("a.txt"), b"a").unwrap();
+        std::fs::write(dir.join("alt").join("b.txt"), b"b").unwrap();
+        let elsewhere = std::env::temp_dir().join(format!("rf-sc-elsewhere-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&elsewhere);
+        std::fs::write(&elsewhere, b"x").unwrap();
+        super::clean_out_temps(&[dir.join("a.txt"), dir.join("alt").join("b.txt"), elsewhere.clone()]);
+        assert!(!dir.exists());
+        assert!(elsewhere.exists());
+        let _ = std::fs::remove_dir_all(&elsewhere);
     }
 }
 

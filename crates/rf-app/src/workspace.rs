@@ -417,11 +417,17 @@ enum AddrResult {
 fn session_text(loc: &Location) -> String {
     match loc {
         Location::Path(p) => {
-            // KDE Connect SFTP folders come back as their virtual URL (mounting again on restore)
-            let text = if rf_linux::remote::mount_url(p).is_some_and(|(u, _)| u.starts_with("kdeconnect://")) {
-                rf_linux::remote::remote_url(p).unwrap_or_else(|| p.to_string_lossy().into_owned())
-            } else {
-                p.to_string_lossy().into_owned()
+            // a network mount comes back as its URL, mounting again on restore: the local FUSE
+            // folder is temporary (kio-fuse picks a new one at every start, the share may be
+            // unmounted by now), so saving it would restore a path that is no longer there
+            let text = match rf_linux::remote::mount_url(p) {
+                Some((url, _)) if url.starts_with("kdeconnect://") => {
+                    // KDE Connect: the virtual URL (remote_url encodes the path)
+                    rf_linux::remote::remote_url(p).unwrap_or_else(|| p.to_string_lossy().into_owned())
+                }
+                // kio-fuse / gvfs: read the URL off the path alone, so it survives a dead mount
+                Some(_) => rf_linux::remote::display_url(p).unwrap_or_else(|| p.to_string_lossy().into_owned()),
+                None => p.to_string_lossy().into_owned(),
             };
             rf_core::history::redact_credentials(&text)
         }
@@ -431,6 +437,21 @@ fn session_text(loc: &Location) -> String {
         Location::Settings => "rfiles:settings".into(),
         _ => String::new(),
     }
+}
+
+/// A restored session folder that is a network mount (kio-fuse, gvfs, KDE Connect) comes back
+/// as its URL: an older session saved the temporary local FUSE folder, which is gone once the
+/// share is unmounted or kio-fuse restarted with a new folder — the URL mounts again instead of
+/// failing to load a path that is no longer there.
+fn remountable(loc: Location) -> Location {
+    if let Location::Path(p) = &loc
+        && !rf_linux::remote::is_remote(p)
+        && rf_linux::remote::mount_url(p).is_some()
+        && let Some(url) = rf_linux::remote::display_url(p)
+    {
+        return Location::Path(PathBuf::from(url));
+    }
+    loc
 }
 
 /// What a launch message opens: a folder (or Home), and maybe a name to select there.
@@ -737,6 +758,15 @@ impl Workspace {
                 if let Some(loc) = parse_location(&tidy_slashes(&text)) {
                     match loc.clone() {
                         Location::Path(p) => {
+                            // a network address typed into the address bar is pinned to Network
+                            // at once: its desktop bookmark (the file Dolphin's "Add a network
+                            // location" writes to), so the row stays across sessions like every
+                            // other saved location
+                            if let Some(url) = rf_linux::remote::pin_url(&p)
+                                && let Err(e) = crate::places::pin_network(&url, cx)
+                            {
+                                log::warn!("pinning the network location {url}: {e:#}");
+                            }
                             // a pasted path may live on a slow network share: probe off the UI thread
                             let loc_fallback = loc.clone();
                             let work = cx.background_spawn(async move {
@@ -947,11 +977,11 @@ impl Workspace {
             }
             None if prefs.startup == crate::settings::StartupPref::Continue && !prefs.session_tabs.is_empty() => {
                 for (i, t) in prefs.session_tabs.iter().enumerate() {
-                    let loc = if t.is_empty() { Location::Home } else { parse_launch(t).0 };
+                    let loc = if t.is_empty() { Location::Home } else { remountable(parse_launch(t).0) };
                     this.open_tab(loc, window, cx);
                     // a tab that was split comes back split, its right pane at its folder
                     if let Some(r) = prefs.session_tabs_right.get(i).filter(|s| !s.is_empty()) {
-                        this.open_right_pane(i, parse_launch(r).0, window, cx);
+                        this.open_right_pane(i, remountable(parse_launch(r).0), window, cx);
                     }
                 }
                 this.apply_marks(&prefs.session_tab_marks);
@@ -3352,13 +3382,27 @@ impl Workspace {
             .hint("Alt+Enter"),
         ];
         let mut items = items;
+        // a network row (a bookmarked location, or a server / folder on the network) can be
+        // kept in the sidebar's Network section across sessions: "Pin to network" adds the
+        // desktop bookmark (the file Dolphin's "Add a network location" writes to),
+        // "Unpin from network" removes it for good
+        let mut after_pin = 5;
+        if let Some(url) = rf_linux::remote::pin_url(&path) {
+            let item = if crate::places::bookmarked(&url) {
+                Item::action(t!("Unpin from network"), MenuIcon::Lucide(L::PinOff), with(|ws, p, _, cx| ws.unpin_network(p, cx)))
+            } else {
+                Item::action(t!("Pin to network"), MenuIcon::Lucide(L::Pin), with(|ws, p, _, cx| ws.pin_network(p, cx)))
+            };
+            items.splice(5..5, vec![item]);
+            after_pin = 6;
+        }
         // the sidebar's folder groups, while they are on: Add to group, Remove from group (after Pin to sidebar)
         if path.parent().is_some() {
-            items.splice(5..5, crate::sidebar_groups::menu_items(&path, cx));
+            items.splice(after_pin..after_pin, crate::sidebar_groups::menu_items(&path, cx));
         }
         if cx.global::<crate::settings::Settings>().sidebar_recent > 0 && crate::folder_history::is_listed(&path) {
             items.insert(
-                5,
+                after_pin,
                 Item::action(t!("Remove from recent folders"), MenuIcon::Lucide(L::ListX), with(|_, p, _, cx| {
                     crate::folder_history::forget(Some(&p));
                     cx.notify();
@@ -3474,6 +3518,27 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// "Pin to network" for a sidebar row: the location's desktop bookmark (the file
+    /// Dolphin's "Add a network location" writes to), under the URL's name, until
+    /// [`unpin_network`]. The same as FolderView's, for the rows that aren't a folder view.
+    fn pin_network(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        let Some(url) = rf_linux::remote::pin_url(&dir) else { return };
+        if let Err(e) = crate::places::pin_network(&url, cx) {
+            log::warn!("pinning the network location {url}: {e:#}");
+        }
+        self.places.update(cx, |p, cx| p.refresh(cx));
+    }
+
+    /// "Unpin from network": the reverse of [`pin_network`] — the desktop bookmark is removed
+    /// at its source and the URL hidden, so the row stays gone on the next start.
+    fn unpin_network(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        let Some(url) = rf_linux::remote::pin_url(&dir) else { return };
+        if let Err(e) = crate::places::unpin_network(&url, cx) {
+            log::warn!("unpinning the network location {url}: {e:#}");
+        }
+        self.places.update(cx, |p, cx| p.refresh(cx));
     }
 
     /// Moves tab `ix` into a new window (tab dragged onto the content area).
@@ -4118,20 +4183,114 @@ impl Workspace {
             hidden = Some(loc);
         }
         let n = crumbs.len();
-        let home_icon = div()
-            .id("crumb-home")
-            .role(Role::Button)
-            .aria_label(t!("Home"))
-            .px_1()
-            .py_0p5()
-            .rounded(theme::RADIUS_SM)
-            .hover(|s| s.bg(p.hover))
-            .child(Icon::new(L::LayoutDashboard).size(px(14.)).text_color(p.text_secondary))
-            .on_click(cx.listener(|this, _, window, cx| {
-                cx.stop_propagation();
-                this.navigate(Location::Home, window, cx);
-            }));
-        row = row.child(home_icon);
+        // The folder the bar stands in (the pane in front) leads the crumbs with its own
+        // picture — the very one its tab wears: click opens its context menu, and a drag
+        // carries the folder itself, as a row of the file list's does. Every place that is
+        // not a folder (Overview, Trash, Settings, a search, …) keeps the Overview glyph,
+        // and so does a folder inside an archive: it has no path of its own on disk to carry.
+        let folder = match loc {
+            Location::Path(p) if !crate::archive_view::is_browsable_path(p) => Some(p.clone()),
+            _ => None,
+        };
+        let leading: AnyElement = match folder {
+            Some(dir) => {
+                // Settings → Appearance → "Desktop icons": the desktop's own picture for the
+                // folder; rfiles' glyph stands in while it loads, and whenever the setting is
+                // off. A cloud folder wears its service's logo, as its tab and the sidebar's
+                // row do.
+                let names = self.active_tab().read(cx).theme_icon_names();
+                let mut icon_el: AnyElement = Icon::new(L::Folder)
+                    .size(px(14.))
+                    .text_color(theme::kind_color(crate::icons::Category::Folder, p.dark))
+                    .into_any_element();
+                if cx.global::<crate::settings::Settings>().desktop_icons {
+                    if let Some(im) = self.images.update(cx, |c, cx| c.theme_icon_named(&names, TAB_ICON_PX, cx)) {
+                        icon_el = img(im).size(px(16.)).into_any_element();
+                    }
+                }
+                if let Some((brand, _)) = crate::cloud::tab_service(cx, &dir) {
+                    if let Some(im) = places::cloud_logo_image(brand, TAB_ICON_PX, cx) {
+                        icon_el = img(im).size(px(16.)).into_any_element();
+                    }
+                }
+                // the drag carries the folder itself — its path as the payload, its picture
+                // and name as the ghost — through the machinery a row of the list drags with,
+                // so every drop target (the other pane, the sidebar, the trash, a tab, another
+                // window, another app) takes it as it is
+                let images = self.images.downgrade();
+                let ghost_name = crumbs.last().map(|(l, _)| l.clone()).unwrap_or_else(|| rf_core::history::display_name(&dir));
+                div()
+                    .id("crumb-folder")
+                    .role(Role::Button)
+                    .aria_label(ghost_name.clone())
+                    .px_1()
+                    .py_0p5()
+                    .rounded(theme::RADIUS_SM)
+                    .hover(|s| s.bg(p.hover))
+                    .child(icon_el)
+                    .on_click(cx.listener({
+                        let d = dir.clone();
+                        move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.sidebar_menu(d.clone(), window, cx);
+                        }
+                    }))
+                    .on_drag(
+                        ExternalPaths(smallvec::smallvec![dir.clone()]),
+                        move |paths: &ExternalPaths, _, window, cx| {
+                            let look = crate::file_drag::Look::Row { icon_px: px(16.) };
+                            let thumb =
+                                images.upgrade().and_then(|c| c.update(cx, |c, cx| c.theme_icon_named(&names, crate::image_cache::ICON_PX, cx)));
+                            let mut ghost = crate::file_drag::Ghost {
+                                name: SharedString::from(ghost_name.clone()),
+                                thumb,
+                                cat: crate::icons::Category::Folder,
+                                is_thumb: false,
+                                symlink: false,
+                                badge: crate::file_drag::Badge::None,
+                                dim: false,
+                                count: 1,
+                                items: Vec::new(),
+                                icon_cap: crate::file_drag::look_icon_cap(&look),
+                                font: Some(window.text_style().font()),
+                                look,
+                                image: None,
+                                size: Size::default(),
+                            };
+                            // the ghost's picture composed once: the in-window preview and the
+                            // desktop's drag icon are the same pixels, as in a row's drag
+                            let built = crate::drag_image::build(&ghost, window);
+                            ghost.image = Some(built.image);
+                            ghost.size = built.size;
+                            let anchor = paths.paths()[0].clone();
+                            crate::file_drag::begin(anchor.clone(), vec![anchor.clone()], vec![true], ghost.clone(), Some(built.icon));
+                            let ghost = cx.new(|_| ghost);
+                            crate::file_drag::attach_preview(ghost.downgrade());
+                            crate::file_drag::refresh(window, cx);
+                            // held at its top-middle under the pointer, as a row's drag is
+                            cx.set_drag_preview_offset(Some(point(px(f32::from(built.size.width) / 2.0), px(0.0))));
+                            ghost
+                        },
+                    )
+                    .external_drag_payload::<ExternalPaths>(|paths, window, cx| crate::file_drag::payload(paths, window, cx))
+                    .into_any_element()
+            }
+            None => div()
+                .id("crumb-home")
+                .role(Role::Button)
+                .aria_label(t!("Home"))
+                .px_1()
+                .py_0p5()
+                .rounded(theme::RADIUS_SM)
+                .hover(|s| s.bg(p.hover))
+                .child(Icon::new(L::LayoutDashboard).size(px(14.)).text_color(p.text_secondary))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.navigate(Location::Home, window, cx);
+                }))
+                .into_any_element(),
+        };
+        row = row.child(leading);
         let chevron = |id: (&'static str, usize), dir: Option<PathBuf>, p: &Palette, cx: &mut Context<Self>| {
             div()
                 .id(id)
@@ -4436,8 +4595,11 @@ impl Workspace {
         let a11y_label = label.clone();
         // the real path behind the label — what the tooltip says, where "Home", a pin or a
         // drive's name stands in for it (the rail shows no label at all); a mounted disk image
-        // says the image file it came from instead
-        let tip = tip.or_else(|| target.path().map(|p| p.display().to_string()));
+        // says the image file it came from instead. A network row says its full URL, not the
+        // temporary mount point its row happens to stand on
+        let tip = tip.or_else(|| {
+            target.path().map(|p| rf_linux::remote::pin_url(p).unwrap_or_else(|| p.display().to_string()))
+        });
         h_flex()
             .id(id)
             // (a place the screen reader reads by its name, the open one selected)
@@ -4927,16 +5089,25 @@ impl Workspace {
             cloud_els.insert(0, self.section_head("cloud", t!("Cloud and Linux"), fold, rail, &order, cx));
         }
         secs.push(("cloud", cloud_els));
-        let network = self.places.read(cx).network.clone();
-        // servers found on the network that aren't a saved location already
-        let servers: Vec<_> = self
-            .places
-            .read(cx)
-            .servers
-            .iter()
-            .filter(|s| !network.iter().any(|(_, t)| t.to_str().is_some_and(|t| t.trim_end_matches('/') == s.url.trim_end_matches('/'))))
-            .cloned()
-            .collect();
+        // "Unpin from network" lives in the settings, so the rows stay gone across starts
+        let hidden_network: Vec<String> = cx.global::<crate::settings::Settings>().hidden_network.clone();
+        let hidden = |u: &str| hidden_network.iter().any(|h| places::same_net_url(h, u));
+        let network: Vec<(String, PathBuf)> = self.places.read(cx).network.clone().into_iter().filter(|(_, t)| !hidden(&t.to_string_lossy())).collect();
+        // servers found on the network: a machine a saved location already stands for is not
+        // listed again (the machine shows once, under its row), and one row per machine stays
+        // even when it announces several services
+        let mut hosts: Vec<String> = network.iter().filter_map(|(_, t)| places::url_host(&t.to_string_lossy())).collect();
+        let mut servers: Vec<_> = Vec::new();
+        for s in self.places.read(cx).servers.iter().cloned() {
+            let host = places::url_host(&s.url);
+            if host.as_ref().is_some_and(|h| hosts.contains(h)) {
+                continue;
+            }
+            if let Some(h) = host {
+                hosts.push(h);
+            }
+            servers.push(s);
+        }
         let mut network_els: Vec<AnyElement> = Vec::new();
         let net_head = (!network.is_empty() || !shares.is_empty() || !servers.is_empty()) && shown("network");
         if net_head && !folded("network") {
@@ -5050,7 +5221,8 @@ impl Workspace {
         let settings = self.sidebar_item(
             "sb-settings".into(),
             L::Settings,
-            Some(SideThemed::Named(&["preferences-system", "applications-system"])),
+            // rfiles' own gear, as the Settings tab's and the window icon's are
+            None,
             p.text_secondary,
             t!("Settings").into(),
             Location::Settings,
@@ -6804,6 +6976,26 @@ mod launch_tests {
         }
         // places a session can't keep come back as Home
         assert_eq!(super::session_text(&Location::Tag(3)), "");
+    }
+
+    /// A network mount's local FUSE folder is temporary: the session keeps its URL, and a stale
+    /// one saved by an older version turns back into a URL on restore, so it mounts again instead
+    /// of failing to load a path that is no longer there.
+    #[test]
+    fn network_mounts_come_back_as_urls() {
+        let run = format!("/run/user/{}", unsafe { libc::getuid() });
+        let kio = Location::Path(PathBuf::from(format!("{run}/kio-fuse-test/smb/tim@192.168.1.62/tim")));
+        // saved as the URL, not the (by-now dead) local folder
+        assert_eq!(super::session_text(&kio), "smb://tim@192.168.1.62/tim");
+        // and a stale local folder is turned back into its URL for remounting
+        assert_eq!(super::remountable(kio.clone()), Location::Path(PathBuf::from("smb://tim@192.168.1.62/tim")));
+        // an ordinary local folder is left alone
+        let home = Location::Path(PathBuf::from("/home/tim/Documents"));
+        assert_eq!(super::session_text(&home), "/home/tim/Documents");
+        assert_eq!(super::remountable(home.clone()), home);
+        // a URL is already remountable and stays as it is
+        let url = Location::Path(PathBuf::from("smb://nas/media"));
+        assert_eq!(super::remountable(url.clone()), url);
     }
 }
 

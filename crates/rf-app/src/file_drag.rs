@@ -242,7 +242,8 @@ pub fn perform(cx: &mut App, sources: Vec<PathBuf>, dest: PathBuf, act: Option<A
 
 /// The drop menu (Settings → Drag and drop: "Ask", and the right-button drag): what to do with
 /// the files over a folder. Archives among them add the two extract items — they act on the
-/// archives alone, whatever else was dragged stays out of them.
+/// archives alone, whatever else was dragged stays out of them. "Create link" is left out when a
+/// source sits inside an archive (there is no file on the disk to link to).
 pub fn drop_menu(sources: Vec<PathBuf>, dest: PathBuf, window: &mut Window, cx: &mut App) {
     use crate::fluent_menu::{Item, Menu, MenuIcon};
     let archives = archives_among(&sources);
@@ -255,11 +256,14 @@ pub fn drop_menu(sources: Vec<PathBuf>, dest: PathBuf, window: &mut Window, cx: 
             let (s, d) = (sources.clone(), dest.clone());
             move |_, cx| crate::status_center::transfer(cx, rf_linux::fileops::Transfer::Move, s.clone(), d.clone())
         }),
-        Item::action(crate::t!("Create link"), MenuIcon::Lucide(L::Link), {
+    ];
+    // a place inside an archive is not a file on the disk: there is nothing to link to
+    if !sources.iter().any(|p| crate::archive_view::split_inside(p).is_some()) {
+        items.push(Item::action(crate::t!("Create link"), MenuIcon::Lucide(L::Link), {
             let (s, d) = (sources.clone(), dest.clone());
             move |_, cx| crate::ops::links_op(cx, vec![(d.clone(), s.clone())], |_, _| {})
-        }),
-    ];
+        }));
+    }
     if !archives.is_empty() {
         // here: everything as it is, straight into the folder — no folder per archive
         let (a, d) = (archives.clone(), dest.clone());

@@ -285,6 +285,9 @@ struct Loaded {
     /// A folder's icon-theme names (its `.directory` entry and well-known names), read on the
     /// background thread with the rest of the load so drawing never touches the folder.
     icon_names: Option<Vec<String>>,
+    /// A network row's URL resolved to the local folder its mount gave (Some when the load
+    /// mounted it); the reads below use it instead of the URL.
+    local: Option<PathBuf>,
     /// The machine's host name (for the share address), read on the background thread with the
     /// rest of the load so drawing never touches `/proc`.
     hostname: String,
@@ -305,9 +308,16 @@ pub struct PropsView {
     /// Folder icon names read during load (None for files).
     icon_names: Option<Vec<String>>,
     folder: Option<Option<rf_linux::foldersize::FolderSize>>,
+    /// A network row's URL resolved to its local mount folder by the background load.
+    local: Option<PathBuf>,
     totals: Option<Totals>,
     media: Vec<(&'static str, String)>,
     name: Option<Entity<InputState>>,
+    /// A network folder: (its URL, the name the sidebar's Network section shows for it, whether
+    /// the desktop bookmarks it). The name box manages that name — the bookmark's title when
+    /// bookmarked, else a bookmark created on apply — instead of the folder's own name on the
+    /// share.
+    net_pin: Option<(String, String, bool)>,
     perm: PermEdit,
     /// The groups this user may give items to.
     groups: Vec<(u32, String)>,
@@ -366,8 +376,27 @@ impl PropsView {
     fn new(paths: Vec<PathBuf>, images: Entity<ImageCache>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&images, |_, _, cx| cx.notify()).detach();
         let single = paths.len() == 1 && !is_root(&paths[0]);
+        // a network folder: the name box manages the name the sidebar's Network section shows
+        // for it (the pin's name, created on apply when there is none yet), not the folder's
+        // own name on the share
+        let net_pin = if single {
+            rf_linux::remote::pin_url(&paths[0]).map(|url| {
+                // the name the Network section shows for this address: the desktop bookmark's
+                // title (the row's name, and the one storage — "Pin to network" writes it),
+                // else the URL's last folder, which applying creates the bookmark under
+                let shortcuts = rf_linux::network::network_shortcuts();
+                let title = shortcuts
+                    .iter()
+                    .find(|(_, t)| crate::places::same_net_url(&t.to_string_lossy(), &url))
+                    .map(|(n, _)| n.clone());
+                let cur = title.clone().unwrap_or_else(|| crate::places::net_url_name(&url));
+                (url, cur, title.is_some())
+            })
+        } else {
+            None
+        };
         let name = single.then(|| {
-            let n = file_name(&paths[0]);
+            let n = net_pin.as_ref().map_or_else(|| file_name(&paths[0]).to_string(), |(_, cur, _)| cur.clone());
             cx.new(|cx| {
                 let mut s = InputState::new(window, cx);
                 s.set_value(n, window, cx);
@@ -383,9 +412,11 @@ impl PropsView {
             info: None,
             icon_names: None,
             folder: None,
+            local: None,
             totals: None,
             media: Vec::new(),
             name,
+            net_pin,
             perm: PermEdit::default(),
             groups: Vec::new(),
             recurse: false,
@@ -460,6 +491,7 @@ impl PropsView {
                         fold.add(p);
                         v.perm = PermEdit::from(fold);
                     }
+                    v.local = l.local.clone();
                     if let (Some(Ok(i)), None) = (&l.info, &v.drive) {
                         v.start_details(i.is_dir, cx);
                     }
@@ -555,7 +587,8 @@ impl PropsView {
 
     /// Folder contents (folders) or media properties (files), after the basic info arrived.
     fn start_details(&mut self, is_dir: bool, cx: &mut Context<Self>) {
-        let Some(path) = self.single().map(Path::to_path_buf) else { return };
+        // a network row's folder size reads the mount, not the URL
+        let Some(path) = self.local.clone().or_else(|| self.single().map(Path::to_path_buf)) else { return };
         let cancel = self.cancel.clone();
         if is_dir {
             self.folder = Some(None);
@@ -587,7 +620,13 @@ impl PropsView {
         match (&self.name, self.single()) {
             (Some(n), Some(p)) => {
                 let v = n.read(cx).value().trim().to_string();
-                (v != file_name(p)).then_some(v)
+                // a network folder compares against the name the Network section shows, not the
+                // folder's own name on the share
+                let from = match &self.net_pin {
+                    Some((_, cur, _)) => cur.clone(),
+                    None => file_name(p).to_string(),
+                };
+                (v != from).then_some(v)
             }
             _ => None,
         }
@@ -659,6 +698,26 @@ impl PropsView {
                 return;
             }
         }
+        // a network folder: the name manages its desktop bookmark (the file Dolphin's "Add a
+        // network location" writes to — renaming it there keeps the sidebar's row and this
+        // window alike, and creating it pins the location); the folder on the share keeps its
+        // own name, so the worker below must not rename it
+        if let Some((url, _, bookmarked)) = self.net_pin.clone()
+            && let Some(n) = &new_name
+        {
+            let r = if bookmarked { rf_linux::network::rename_bookmark(&url, n) } else { rf_linux::network::add_bookmark(&url, n) };
+            if let Err(e) = r {
+                log::warn!("renaming the network bookmark {url}: {e:#}");
+            }
+            // a bookmarked location is back, out of "Unpin from network"'s list
+            crate::settings::update(cx, |s| s.hidden_network.retain(|h| !crate::places::same_net_url(h, &url)));
+            // the sidebars cache the bookmark list: make them read it again
+            crate::places::Places::refresh_all(cx);
+            if let Some((_, cur, _)) = &mut self.net_pin {
+                *cur = new_name.clone().unwrap_or_default();
+            }
+        }
+        let new_name = if self.net_pin.is_some() { None } else { new_name };
         let share_edit = self.share.change(cx);
         if let Some(Some((n, _, _))) = &share_edit
             && !usershare::name_ok(n)
@@ -857,7 +916,7 @@ impl PropsView {
         }
         // a folder on this computer (a network folder is someone else's to share)
         let path = &self.paths[0];
-        if info.is_dir && !is_root(path) && rf_linux::remote::mount_url(path).is_none() {
+        if info.is_dir && !is_root(path) && rf_linux::remote::mount_url(path).is_none() && !rf_linux::remote::is_remote(path) {
             pages.push((Page::Sharing, t!("Sharing")));
         }
         pages
@@ -929,7 +988,12 @@ impl PropsView {
                             );
                         }
                     }
-                    let loc = path.parent().map(|d| breakable(&d.to_string_lossy())).unwrap_or_default();
+                    // a network folder says its network address, not the mount point the row or
+                    // the share happens to stand on
+                    let loc = match rf_linux::remote::pin_url(path) {
+                        Some(url) => breakable(&url),
+                        None => path.parent().map(|d| breakable(&d.to_string_lossy())).unwrap_or_default(),
+                    };
                     card1.push(row(p, t!("Location"), loc));
                     if let Some(link) = &self.link_to {
                         card1.push(row(p, t!("Link To"), breakable(link)));
@@ -1259,6 +1323,24 @@ impl PropsView {
 /// Everything the window shows about one item, read on a background thread.
 fn load_one(p: &Path) -> Loaded {
     let mut l = Loaded::default();
+    // a network row's path is the URL itself: mount it (as opening it would), so the folder can
+    // be read; a URL that refuses to mount keeps the answer below as the error
+    let owned;
+    let p = if rf_linux::remote::is_remote(p) {
+        match rf_linux::remote::mount(&p.to_string_lossy()) {
+            Ok(local) => {
+                owned = local;
+                l.local = Some(owned.clone());
+                &owned
+            }
+            Err(e) => {
+                l.info = Some(Err(format!("{e:#}")));
+                return l;
+            }
+        }
+    } else {
+        p
+    };
     if std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) {
         l.link_to = crate::sys::link_target(p).map(|t| t.to_string_lossy().into_owned());
     }
@@ -1431,10 +1513,11 @@ impl Render for PropsView {
             self.applied_backdrop = Some(backdrop);
             window.set_background_appearance(backdrop.appearance());
         }
-        let title = match (self.single(), &self.drive) {
-            (_, Some(d)) => format!("{} — {}", d.display_name(), t!("Properties")),
-            (Some(path), None) => format!("{} — {}", file_name(path), t!("Properties")),
-            (None, None) => format!("{} — {}", crate::i18n::items(self.paths.len()), t!("Properties")),
+        let title = match (self.single(), &self.drive, self.net_pin.as_ref()) {
+            (_, Some(d), _) => format!("{} — {}", d.display_name(), t!("Properties")),
+            (Some(_), None, Some((_, cur, _))) => format!("{} — {}", cur, t!("Properties")),
+            (Some(path), None, None) => format!("{} — {}", file_name(path), t!("Properties")),
+            (None, None, _) => format!("{} — {}", crate::i18n::items(self.paths.len()), t!("Properties")),
         };
         window.set_window_title(&title);
 
@@ -1454,6 +1537,17 @@ impl Render for PropsView {
         // changes when this window's OK or Apply writes it
         let icon: AnyElement = if let Some(p) = self.pending_icon.as_ref() {
             img(p.image.clone()).size(px(44.)).object_fit(ObjectFit::Contain).into_any_element()
+        } else if rf_linux::remote::is_remote(&self.paths[0]) {
+            // a network row wears the desktop theme's network-folder picture, as the sidebar's
+            // row does, not the mount point's thumbnail
+            let im = self.images.update(cx, |c, cx| c.theme_icon(&["folder-remote", "network-workgroup"], 88, cx));
+            match im {
+                Some(im) => img(im).size(px(44.)).object_fit(ObjectFit::Contain).into_any_element(),
+                None => {
+                    let cat = crate::icons::Category::Folder;
+                    Icon::new(crate::icons::icon_for(cat)).size(px(44.)).text_color(theme::kind_color(cat, p.dark)).into_any_element()
+                }
+            }
         } else {
             match (self.entry(), &self.drive) {
                 (_, Some(_)) => Icon::new(L::HardDrive).size(px(44.)).text_color(p.text_secondary).into_any_element(),

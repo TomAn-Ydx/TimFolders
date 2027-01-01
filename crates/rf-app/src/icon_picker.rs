@@ -231,6 +231,9 @@ impl Picker {
         };
         let name = name.to_string();
         let label = name.clone();
+        // the label under the picture truncates long names; the whole cell carries the
+        // complete one on hover
+        let tip = name.clone();
         div()
             .id(("icon-cell", idx))
             .w(px(CELL_W))
@@ -246,6 +249,7 @@ impl Picker {
             .border_color(if sel { p.accent } else { Hsla::default() })
             .when(sel, |d| d.bg(p.selection))
             .hover(|s| if !sel { s.bg(p.hover) } else { s })
+            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
             .on_click(cx.listener(move |this: &mut Picker, _, _, cx| {
                 this.selected = Some(name.clone());
                 cx.notify();
@@ -309,6 +313,9 @@ impl Picker {
         for (i, item) in items.iter().enumerate() {
             let on = i == selected;
             let picked = item.clone();
+            // a long theme or category name truncates in the 260 px list; the row carries
+            // the complete one on hover
+            let tip = item.clone();
             list = list.child(
                 h_flex()
                     .id(("picker-item", i))
@@ -316,6 +323,7 @@ impl Picker {
                     .py_2()
                     .gap_2()
                     .hover(|s| s.bg(p.hover))
+                    .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                     .when(on, |d| d.bg(p.selection).text_color(p.accent))
                     .text_color(p.text)
                     .child(div().flex_1().truncate().child(item.clone()))

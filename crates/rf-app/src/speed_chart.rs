@@ -14,6 +14,13 @@ pub const WINDOW: f64 = 35.0;
 pub const KEEP: f64 = WINDOW + 10.0;
 /// A hard ceiling on the buffer, so a tick storm cannot grow it without bound.
 pub const MAX_SAMPLES: usize = 900;
+/// Minimum spacing between stored work samples (seconds): faster ticks fold into the next
+/// sample, so a burst cannot flood the buffer or make the graph jitter.
+pub const SAMPLE_INTERVAL: f64 = 0.1;
+/// The trailing window (seconds) the current speed is averaged over.
+pub const SMOOTH_WIN: f64 = 1.0;
+/// Spacing between the curve's points (seconds): one averaged point per second.
+const POINT_STEP: f64 = 1.0;
 
 #[derive(Clone, Copy)]
 pub struct Sample {
@@ -53,25 +60,48 @@ pub fn catmull_rom(pts: &[(f64, f64)], samples_per_seg: usize) -> Vec<(f64, f64)
     out
 }
 
-/// The smoothed "current speed": an exponential moving average of the rate between ticks, so
-/// the number does not jitter with every chunk landing.
-pub fn ema_step(prev: Option<f64>, rate: f64) -> f64 {
-    match prev {
-        None => rate,
-        Some(p) => p * 0.55 + rate * 0.45,
-    }
-}
-
-/// The rate over the last `win` seconds: work gained per second, 0 when there is not a pair of
-/// samples yet.
+/// The average speed over roughly the last `win` seconds. It uses the real timestamps of
+/// the samples (not when the UI happened to process them), and counts idle time since the
+/// last tick so a stalled transfer's speed falls to zero. Coarse ticks (sparser than `win`)
+/// use the previous sample so their rate is not lost between rare updates.
 pub fn smooth_rate(samples: &[Sample], now: Instant, win: f64) -> f64 {
-    let Some(first) = samples.iter().rev().take_while(|s| now.saturating_duration_since(s.t).as_secs_f64() <= win).last() else { return 0.0 };
-    let Some(last) = samples.last() else { return 0.0 };
-    let dt = last.t.saturating_duration_since(first.t).as_secs_f64();
+    let Some(last_idx) = samples.partition_point(|s| s.t <= now).checked_sub(1) else { return 0.0 };
+    let end = &samples[last_idx];
+    let mut start_idx = last_idx;
+    while start_idx > 0 && end.t.saturating_duration_since(samples[start_idx - 1].t).as_secs_f64() <= win {
+        start_idx -= 1;
+    }
+    if start_idx == last_idx && last_idx > 0 {
+        start_idx = last_idx - 1;
+    }
+    let first = &samples[start_idx];
+    let dt = now.saturating_duration_since(first.t).as_secs_f64();
     if dt <= 0.0 {
         return 0.0;
     }
-    ((last.work - first.work) / dt).max(0.0)
+    ((end.work - first.work) / dt).max(0.0)
+}
+
+/// The average rate over `win` seconds ending at `t`, from the samples at or before `t`.
+fn rate_until(samples: &[Sample], t: Instant, win: f64) -> f64 {
+    let Some(last_idx) = samples.partition_point(|s| s.t <= t).checked_sub(1) else { return 0.0 };
+    if last_idx == 0 {
+        return 0.0;
+    }
+    let end = &samples[last_idx];
+    let mut start_idx = last_idx;
+    while start_idx > 0 && end.t.saturating_duration_since(samples[start_idx - 1].t).as_secs_f64() <= win {
+        start_idx -= 1;
+    }
+    if start_idx == last_idx {
+        start_idx = last_idx - 1;
+    }
+    let first = &samples[start_idx];
+    let dt = end.t.saturating_duration_since(first.t).as_secs_f64();
+    if dt <= 0.0 {
+        return 0.0;
+    }
+    ((end.work - first.work) / dt).max(0.0)
 }
 
 /// The average speed since the first sample: everything gained, over everything spent.
@@ -84,9 +114,10 @@ pub fn average_rate(samples: &[Sample]) -> f64 {
     ((last.work - first.work) / dt).max(0.0)
 }
 
-/// The curve's points inside the window: the rate between consecutive samples, at each
-/// segment's middle, plus the current speed at `now`. Returns the window's ends (seconds since
-/// the first sample) and the points as (seconds since the first sample, speed).
+/// The curve's points inside the window: one averaged point per second (a trailing
+/// `SMOOTH_WIN` average, so chunk noise does not make the curve jump), plus the current
+/// speed at `now`. Returns the window's ends (seconds since the first sample) and the points
+/// as (seconds since the first sample, speed).
 pub fn graph_points(samples: &[Sample], now: Instant, cur: f64) -> (f64, f64, Vec<(f64, f64)>) {
     let Some(first) = samples.first() else { return (0.0, WINDOW, Vec::new()) };
     let epoch = first.t;
@@ -95,19 +126,18 @@ pub fn graph_points(samples: &[Sample], now: Instant, cur: f64) -> (f64, f64, Ve
     let x1 = WINDOW.max(elapsed);
     let x0 = x1 - WINDOW;
     let mut pts: Vec<(f64, f64)> = Vec::new();
-    for w in samples.windows(2) {
-        let (a, b) = (&w[0], &w[1]);
-        let dt = b.t.saturating_duration_since(a.t).as_secs_f64();
-        if dt <= 0.0 {
-            continue;
+    let mut rel = (x0 / POINT_STEP).ceil() * POINT_STEP;
+    while rel < elapsed - 0.5 {
+        if rel >= 0.0 {
+            let t = epoch + std::time::Duration::from_secs_f64(rel);
+            pts.push((rel, rate_until(samples, t, SMOOTH_WIN)));
         }
-        let mid = a.t.saturating_duration_since(epoch).as_secs_f64() + dt / 2.0;
-        if mid < x0 {
-            continue;
-        }
-        pts.push((mid, ((b.work - a.work) / dt).max(0.0)));
+        rel += POINT_STEP;
     }
-    pts.push((elapsed, cur));
+    if x0 <= 0.0 && pts.first().is_none_or(|p| p.0 > 1e-6) && elapsed > 0.0 {
+        pts.insert(0, (0.0, 0.0));
+    }
+    pts.push((elapsed, cur.max(0.0)));
     (x0, x1, pts)
 }
 
@@ -228,15 +258,40 @@ mod tests {
         let s: Vec<Sample> = (0..=4).map(|i| Sample::new(at(base, i as f64), i as f64 * 10.0)).collect();
         assert_eq!(smooth_rate(&s, at(base, 4.0), 2.0), 10.0);
         assert_eq!(average_rate(&s), 10.0);
-        // the moving average moves: a burst lifts it, a lull brings it back
-        let mut ema = None;
-        for rate in [100.0, 100.0, 0.0, 0.0] {
-            ema = Some(ema_step(ema, rate));
-        }
-        assert!(ema.unwrap() < 50.0);
+        // a burst of fine-grained ticks adds up to the real rate over the window, never a
+        // spike from one chunk landing: 100 units/s, sampled every 50 ms
+        let fine: Vec<Sample> = (0..=20).map(|i| Sample::new(at(base, i as f64 * 0.05), i as f64 * 5.0)).collect();
+        let cur = smooth_rate(&fine, at(base, 1.0), SMOOTH_WIN);
+        assert!((cur - 100.0).abs() < 1e-9, "{cur}");
+        // a stalled transfer's speed decays with the idle time
+        let stalled = smooth_rate(&fine, at(base, 3.0), SMOOTH_WIN);
+        assert!(stalled < 50.0, "{stalled}");
         // no span, no rate
         assert_eq!(average_rate(&[Sample::new(base, 5.0)]), 0.0);
         assert_eq!(smooth_rate(&[], base, 2.0), 0.0);
+    }
+
+    #[test]
+    fn the_curve_is_resampled_and_averaged() {
+        let base = Instant::now();
+        // 10 s of 50 ms ticks whose size alternates (20 and 60 units/s); the 1 s averages
+        // should sit near the mean of 40 units/s, not jump to the individual tick rates
+        let mut work = 0.0;
+        let mut samples = vec![Sample::new(base, 0.0)];
+        for i in 1..=200 {
+            work += if i % 2 == 0 { 1.0 } else { 3.0 };
+            samples.push(Sample::new(at(base, i as f64 * 0.05), work));
+        }
+        let (x0, x1, pts) = graph_points(&samples, at(base, 10.0), 40.0);
+        assert_eq!((x0, x1), (0.0, WINDOW));
+        // one point per second, plus the endpoint: no 50 ms spike soup
+        assert!(pts.len() <= 12, "{}", pts.len());
+        for w in pts.windows(2) {
+            assert!(w[1].0 - w[0].0 > 0.4, "points are spaced out: {:?}", w);
+        }
+        for &(_, v) in &pts[1..] {
+            assert!((5.0..=80.0).contains(&v), "averaged speed stays sane: {v}");
+        }
     }
 
     #[test]

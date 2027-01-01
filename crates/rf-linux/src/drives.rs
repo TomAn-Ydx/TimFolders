@@ -323,9 +323,10 @@ pub fn is_unmounted(d: &Drive) -> bool {
 pub fn drive_mask() -> u32 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    // network shares and automounts too: a share mounts when something first opens it
+    // network shares and automounts too: a share mounts when something first opens it — and
+    // the kio-fuse / gvfs session mounts (the app's network places) come and go the same way
     for (p, fs, src) in mounts() {
-        if src.starts_with("/dev/") || fs == "autofs" || NETWORK_FS.contains(&fs.as_str()) {
+        if src.starts_with("/dev/") || fs == "autofs" || fs == "fuse.kio-fuse" || fs == "fuse.gvfsd-fuse" || NETWORK_FS.contains(&fs.as_str()) {
             (p, fs).hash(&mut h);
         }
     }

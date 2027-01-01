@@ -265,10 +265,26 @@ certificates for the info card.
   `mountUrl`, on the session bus) or else gvfs (`gio mount`, then its `local path`), and
   returns the local folder. `FolderView::navigate` (and a view created at such a location:
   command line, new tab) mounts and goes there, like unmounted drives. kio-fuse can't show
-  KIO's password prompt ("Operation cancelled"), and a refused SMB login shows up as EPERM
-  on the folder: both are `NeedsLogin`, and the app asks for the user name, then the
-  password, and retries with them in the URL (kio-fuse keeps the password out of the path
-  and its messages; logs only get the URL without it). `network_shortcuts` reads network
+  KIO's password prompt ("Operation cancelled"), and a missing or refused SMB login fails
+  the mount itself ("Operation not permitted") or shows up as EPERM on the folder: all are
+  `NeedsLogin` (`is_login_error` for the mount's answer), and the app asks for the user
+  name, then the password, and retries with them in the URL (kio-fuse keeps the password
+  out of the path and its messages; logs only get the URL without it). The Network section
+  holds saved locations only — no temporary "opened this session" rows: a network address
+  typed into the address bar is pinned at once, its desktop bookmark written (KDE's
+  `user-places.xbel` — the file Dolphin's "Add a network location" writes — or GTK's
+  `bookmarks`) under the URL's last folder name, so the row shows at every start, in every
+  window and in every other app. The folder's background menu and the sidebar's Network row
+  menus offer "Pin to network" / "Unpin from network" — also before a login is settled,
+  since `remote::pin_url` reads the URL off the mount path or the location itself. "Unpin
+  from network" removes the bookmark at its source and lists the URL in `hidden_network`
+  (settings), so the row stays gone on the next start (a restored tab would remount it);
+  pinning the location again takes it out of that list. Discovered servers still show, once
+  per machine: a server a saved location already stands for (same host) is not listed again.
+  The Properties window of a network folder shows the bookmark's title (the row's name) and
+  its name box renames the bookmark — creating it when the folder was not bookmarked — and a
+  row's tooltip says the full URL, not the mount point the row happens to stand on.
+  `network_shortcuts` reads network
   bookmarks from KDE's `user-places.xbel` and GTK's `bookmarks`; pinning a folder inside a
   mount pins its URL (`remote_url`: kio-fuse `remoteUrl`, gvfs `gio info`), since the local
   path changes between sessions. rf-linux `ftp` stays a stub: `ftp://` never reaches it.

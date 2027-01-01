@@ -309,6 +309,12 @@ impl FolderView {
         if paths.is_empty() {
             return;
         }
+        // deleting something that is already in the Trash cannot "move it to the Trash" again:
+        // it removes the items from the disk for good, so treat it as a permanent delete and
+        // always ask before doing it.
+        let in_trash = matches!(self.location(), rf_core::Location::RecycleBin);
+        let permanent = permanent || in_trash;
+        let ask_trash = in_trash;
         // inside an archive: remove the entries from it (always asks: there is no recycle bin).
         // An archive file itself splits as its own root (an empty inner path): that is a plain
         // file to delete (deleting a .zip asked to remove "" from inside it and failed)
@@ -340,11 +346,14 @@ impl FolderView {
             crate::tc_confirm::show_delete(paths, permanent, window, cx);
             return;
         }
-        let ask = match cx.global::<crate::settings::Settings>().confirm_delete {
+        let mut ask = match cx.global::<crate::settings::Settings>().confirm_delete {
             DeletePref::Always => true,
             DeletePref::PermanentOnly => permanent,
             DeletePref::Never => false,
         };
+        if ask_trash {
+            ask = true; // permanent removal from the Trash always needs confirmation
+        }
         if !ask {
             crate::status_center::delete(cx, paths, permanent);
             return;
@@ -776,6 +785,28 @@ impl FolderView {
             }
             s.pinned = Some(v);
         });
+        self.refresh_places(cx);
+    }
+
+    /// "Pin to network": the location's desktop bookmark — the file Dolphin's "Add a network
+    /// location" writes to — under the URL's name, until "Unpin from network". `dir` is a
+    /// folder inside a kio-fuse or gvfs mount, or a network URL not mounted yet: it is pinned
+    /// by its URL ([`rf_linux::remote::pin_url`]).
+    pub fn pin_network(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        let Some(url) = rf_linux::remote::pin_url(&dir) else { return };
+        if let Err(e) = crate::places::pin_network(&url, cx) {
+            log::warn!("pinning the network location {url}: {e:#}");
+        }
+        self.refresh_places(cx);
+    }
+
+    /// "Unpin from network": the reverse of [`pin_network`] — the desktop bookmark is removed
+    /// at its source and the URL hidden, so the row stays gone on the next start.
+    pub fn unpin_network(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        let Some(url) = rf_linux::remote::pin_url(&dir) else { return };
+        if let Err(e) = crate::places::unpin_network(&url, cx) {
+            log::warn!("unpinning the network location {url}: {e:#}");
+        }
         self.refresh_places(cx);
     }
 

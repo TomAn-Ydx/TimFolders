@@ -1386,6 +1386,10 @@
   "en": "Choose another app"
  },
  {
+  "id": "eeceb380",
+  "en": "Pick Another App"
+ },
+ {
   "id": "be0684ed",
   "en": "No more options"
  },
@@ -8117,6 +8121,21 @@
  {
   "id": "64cb88d2",
   "en": "Larger",
+  "new": true
+ },
+ {
+  "id": "fed4ddbd",
+  "en": "Unpin from network",
+  "new": true
+ },
+ {
+  "id": "5a2ce3a7",
+  "en": "Pin to network",
+  "new": true
+ },
+ {
+  "id": "ec158821",
+  "en": "Remove from network",
   "new": true
  }
 ]

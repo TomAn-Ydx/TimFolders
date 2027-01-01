@@ -629,6 +629,10 @@ pub struct FolderView {
     /// in the thumb the pointer took it.
     hbar_track: std::rc::Rc<std::cell::Cell<(f32, f32)>>,
     hbar_grab: std::rc::Rc<std::cell::Cell<f32>>,
+    /// When the last sideways scroll happened: AutoHide shows the bar for a moment after.
+    sideways_last: Option<std::time::Instant>,
+    /// The delayed sideways-hide repaint's generation, so only the latest one acts.
+    sideways_hide_gen: u64,
     col_live: Option<[f32; 15]>,
     col_save_gen: u64,
     /// The other pane of a split tab: "same layout in both panes" mirrors a layout change through
@@ -891,6 +895,8 @@ impl FolderView {
             h_off: 0.,
             hbar_track: std::rc::Rc::new(std::cell::Cell::new((0., 0.))),
             hbar_grab: std::rc::Rc::new(std::cell::Cell::new(0.)),
+            sideways_last: None,
+            sideways_hide_gen: 0,
             col_live: None,
             col_save_gen: 0,
             sibling: None,
@@ -1060,7 +1066,9 @@ impl FolderView {
     pub fn theme_icon(&self) -> &'static [&'static str] {
         match self.location() {
             Location::Home => &["user-home", "folder"],
-            Location::Settings => &["preferences-system", "applications-system"],
+            // Settings keeps rfiles' own gear, however the desktop is dressed: no themed
+            // picture, on the tab, the sidebar and the window icon alike
+            Location::Settings => &[],
             Location::RecycleBin => &["user-trash", "user-trash-full"],
             Location::Search { .. } => &["system-search", "edit-find"],
             Location::Tag(_) => &["tag", "user-bookmarks"],
@@ -1154,9 +1162,9 @@ impl FolderView {
                 match (r, cx.active_window()) {
                     (Ok(point), _) => {
                         v.navigate(Location::Path(point), cx);
-                        if !remote {
-                            v.places.update(cx, |p, cx| p.refresh(cx));
-                        }
+                        // a network mount joins the sidebar's Network section (opened this
+                        // session or pinned): refresh it either way
+                        v.places.update(cx, |p, cx| p.refresh(cx));
                     }
                     (Err(e), Some(win)) if e.is::<rf_linux::udisks::NeedsPassphrase>() || e.is::<rf_linux::udisks::WrongPassphrase>() => {
                         v.ask_passphrase(target, e.is::<rf_linux::udisks::WrongPassphrase>(), win, cx);
@@ -5178,17 +5186,52 @@ impl FolderView {
         let x = x.clamp(0., self.sideways_most(cx)).round();
         if (x - self.h_off).abs() >= 0.5 {
             self.h_off = x;
+            self.sideways_last = Some(std::time::Instant::now());
+            self.schedule_sideways_hide(cx);
             cx.notify();
         }
     }
 
+    /// Whether the sideways bar shows, per Settings → Layout: "Show scrollbar" off keeps it
+    /// away, "Scrollbar behavior" Always shows it while the columns don't all fit, and
+    /// AutoHide for a moment after the last sideways scroll (as a scrollbar that fades).
+    fn sideways_bar_visible(&self, cx: &App) -> bool {
+        let s = cx.global::<crate::settings::Settings>();
+        if !s.show_scrollbar {
+            return false;
+        }
+        match s.scrollbar_behavior {
+            crate::settings::ScrollbarBehavior::Always => true,
+            crate::settings::ScrollbarBehavior::AutoHide => {
+                self.sideways_last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(2))
+            }
+        }
+    }
+
+    /// The AutoHide bar steps aside a moment after the last sideways scroll; the repaint
+    /// comes a beat later, so a drag or a wheel still in progress keeps it.
+    fn schedule_sideways_hide(&mut self, cx: &mut Context<Self>) {
+        self.sideways_hide_gen += 1;
+        let generation = self.sideways_hide_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(2200)).await;
+            let _ = this.update(cx, |v, cx| {
+                if v.sideways_hide_gen == generation {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// The details list's sideways scrollbar, under the columns after Name, while they don't
-    /// all fit. Its thumb is dragged; a click on the track puts the thumb's middle there.
+    /// all fit and the scrollbar settings ask for it. Its thumb is dragged; a click on the
+    /// track puts the thumb's middle there.
     fn sideways_bar(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::sidebar_tree::{BAR_H, bar_thumb};
         let (used, shown) = self.sideways_room(cx);
         let most = (used - shown).max(0.);
-        if most < 1. {
+        if most < 1. || !self.sideways_bar_visible(cx) {
             return None;
         }
         let (start, share) = bar_thumb(self.h_off.clamp(0., most), most, shown);
@@ -5252,6 +5295,10 @@ impl FolderView {
 
     /// The bar's thumb was put `left` pixels into its track `track` wide: the columns go there.
     fn slide_sideways_bar(&mut self, left: f32, track: f32, cx: &mut Context<Self>) {
+        // the bar is in hand: AutoHide keeps it, however small the move (a still thumb keeps
+        // the drag alive)
+        self.sideways_last = Some(std::time::Instant::now());
+        self.schedule_sideways_hide(cx);
         let (used, shown) = self.sideways_room(cx);
         let most = (used - shown).max(0.);
         let to = crate::sidebar_tree::bar_slide(left, track, most, shown);
