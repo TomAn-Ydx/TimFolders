@@ -30,7 +30,7 @@ pub use fonts::{personal_fonts, prepare_font};
 /// The palette's colours a theme may set, by their names in `theme.toml`.
 pub const COLOR_KEYS: &[&str] = &[
     "window_bg", "titlebar_bg", "sidebar_bg", "content_bg", "card_bg", "tile_bg", "tile_hover", "border", "divider", "text",
-    "text_secondary", "text_tertiary", "accent", "accent_text", "hover", "pressed", "selection", "selection_border", "tab_active",
+    "text_secondary", "text_tertiary", "accent", "accent_text", "hover", "pressed", "selection", "selection_border",
     "danger",
 ];
 
@@ -268,7 +268,6 @@ fn field<'a>(p: &'a mut Palette, key: &str) -> Option<&'a mut Hsla> {
         "pressed" => &mut p.pressed,
         "selection" => &mut p.selection,
         "selection_border" => &mut p.selection_border,
-        "tab_active" => &mut p.tab_active,
         "danger" => &mut p.danger,
         _ => return None,
     })

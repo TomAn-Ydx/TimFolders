@@ -64,6 +64,7 @@ mod actions;
 mod aliases;
 mod background;
 mod renamed;
+mod archive_dialog;
 mod archive_view;
 mod xwayland;
 mod folder_history;

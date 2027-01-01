@@ -8148,5 +8148,65 @@
   "id": "c639e0f6",
   "en": "Show Contents",
   "new": true
+ },
+ {
+  "id": "83535bd1",
+  "en": "Store only · fastest",
+  "new": true
+ },
+ {
+  "id": "adfc0252",
+  "en": "Quick build · larger",
+  "new": true
+ },
+ {
+  "id": "a7fa7281",
+  "en": "Balanced speed & size",
+  "new": true
+ },
+ {
+  "id": "a71f98ca",
+  "en": "Smallest output · slower",
+  "new": true
+ },
+ {
+  "id": "0ff2a7fc",
+  "en": "Enter password...",
+  "new": true
+ },
+ {
+  "id": "7e23b464",
+  "en": "~{size} est.",
+  "new": true
+ },
+ {
+  "id": "fc86a29c",
+  "en": "Compression · {level}",
+  "new": true
+ },
+ {
+  "id": "4ce4d91f",
+  "en": "Disabled for .tar",
+  "new": true
+ },
+ {
+  "id": "6ceb7ebb",
+  "en": "Encrypt with password",
+  "new": true
+ },
+ {
+  "id": "701d5ed9",
+  "en": "Advanced options",
+  "new": true
+ },
+ {
+  "id": "96d485d6",
+  "en": "Split: {split} · Dict: {dict}",
+  "new": true
+ },
+ {
+  "id": "8783770f",
+  "en": "EXIF",
+  "new": true
  }
 ]

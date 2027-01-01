@@ -96,7 +96,7 @@ impl Render for TabDrag {
             .px_3()
             .py_1p5()
             .rounded(theme::RADIUS)
-            .bg(p.tab_active)
+            .bg(p.card_bg)
             .border_1()
             .border_color(p.accent)
             .text_sm()
@@ -2889,14 +2889,18 @@ impl Workspace {
             // (a screen reader reads the strip as a tab list, its tabs as tabs, the active one selected)
             .role(Role::TabList)
             .aria_label(t!("Tabs"))
-            // content-sized, shrinks (and scrolls) only when there is not enough room, so the
-            // "+" stays right after the last tab
+            // a segmented control (gpui-kit's Segmented Tabs): the strip is a soft-filled
+            // rounded band and the selected tab rides over it as a raised pill in the
+            // window's own surface colour, so it matches the rest of the window
             .flex_shrink(1.)
             .min_w_0()
-            .h_full()
-            .items_end()
-            .gap_1()
-            .pl_1()
+            .h(px(32.))
+            .mb(px(3.))
+            .items_center()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(theme::RADIUS_SM)
+            .bg(p.hover)
             .overflow_x_scroll()
             .track_scroll(&self.tab_scroll);
         if self.tab_scrolled_to != Some(self.active) {
@@ -2967,7 +2971,7 @@ impl Workspace {
                     .aria_selected(active)
                     .group("tab")
                     .flex_shrink_0()
-                    .h(px(32.))
+                    .h(px(28.))
                     .w(px(tab_w))
                     .pl_3()
                     .pr_1()
@@ -2975,10 +2979,11 @@ impl Workspace {
                     .items_center()
                     .when(pinned, |d| d.px(px(0.)).justify_center())
                     .when_some(tab_tip, |d, tip| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)))
-                    .rounded_t(theme::RADIUS)
+                    .rounded(theme::RADIUS_SM)
                     .text_sm()
-                    .when(active, |d| d.bg(p.tab_active))
-                    .when(!active, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover)))
+                    // the selected tab: a raised pill in the window's surface colour
+                    .when(active, |d| d.bg(p.card_bg).shadow_sm())
+                    .when(!active, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.pressed)))
                     // the ring of Tab's round on the tab bar: laid over the tab, not a border of it, so nothing in it moves
                     .when(self.tabbar_ring == Some(i), |d| d.relative().child(div().absolute().inset_0().rounded(theme::RADIUS_SM).border_2().border_color(p.accent)))
                     .child(glyph)
@@ -3042,7 +3047,7 @@ impl Workspace {
                 Some(serial) => tabs.child(el.overflow_hidden().with_animation(
                     ("tab-open", serial),
                     Animation::new(std::time::Duration::from_millis(TAB_ANIM_MS)).with_easing(ease_out_quint()),
-                    move |el, d| el.w(px(28. + (tab_w - 28.) * d)).h(px(28. + 4. * d)).opacity(0.25 + 0.75 * d),
+                    move |el, d| el.w(px(28. + (tab_w - 28.) * d)).h(px(24. + 4. * d)).opacity(0.25 + 0.75 * d),
                 )),
                 None => tabs.child(el),
             };
@@ -3232,7 +3237,7 @@ impl Workspace {
             .text_sm()
             .when(collapsed, |d| d.justify_center())
             .when(!collapsed, |d| d.pl_2().pr_1().gap_2())
-            .when(active, |d| d.bg(p.tab_active))
+            .when(active, |d| d.bg(p.card_bg).shadow_sm())
             .when(!active, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.hover)))
             // the ring of Tab's round on the tab bar: laid over the tab, not a border of it, so nothing in it moves
             .when(self.tabbar_ring == Some(i), |d| d.relative().child(div().absolute().inset_0().rounded(theme::RADIUS_SM).border_2().border_color(p.accent)))
@@ -6970,6 +6975,7 @@ impl Render for Workspace {
             .children(crate::fluent_menu::current(window, cx))
             .children(crate::prompt::current(window, cx))
             .children(crate::conflict_dialog::current(window, cx))
+            .children(crate::archive_dialog::current(window, cx))
             // flyouts and dropdowns, over dialogs
             .children(crate::flyout::current(window, cx))
             .children(crate::select_box::current(window, cx))

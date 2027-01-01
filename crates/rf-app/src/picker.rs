@@ -1462,6 +1462,7 @@ impl Render for PickerView {
             .children(crate::fluent_menu::current(window, cx))
             .children(crate::prompt::current(window, cx))
             .children(crate::conflict_dialog::current(window, cx))
+            .children(crate::archive_dialog::current(window, cx))
             .children(crate::flyout::current(window, cx))
             .children(crate::select_box::current(window, cx))
     }
