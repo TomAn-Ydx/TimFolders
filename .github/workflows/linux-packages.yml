@@ -1,8 +1,8 @@
 name: Linux packages
 
-# .deb and .rpm for x86_64 and aarch64, built on Ubuntu 22.04 so they run on glibc 2.35 and
+# .deb and .rpm for x86_64, built on Ubuntu 22.04 so they run on glibc 2.35 and
 # newer (Debian 12+, Ubuntu 22.04+, Fedora, openSUSE), the Arch package from
-# packaging/arch/PKGBUILD, and a Flatpak bundle for x86_64 and aarch64. Each package is installed in a clean container before it's
+# packaging/arch/PKGBUILD, and a Flatpak bundle for x86_64. Each package is installed in a clean container before it's
 # uploaded as an artifact. Downloads from package mirrors are tried three times: a mirror's
 # hiccup shouldn't fail a build. linux-release.yml runs this for a tag and attaches the packages.
 on:
@@ -31,8 +31,6 @@ jobs:
         include:
           - runner: ubuntu-22.04
             nfpm_arch: x86_64
-          - runner: ubuntu-22.04-arm
-            nfpm_arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,8 +119,6 @@ jobs:
         include:
           - runner: ubuntu-24.04
             arch: x86_64
-          - runner: ubuntu-24.04-arm
-            arch: aarch64
     runs-on: ${{ matrix.runner }}
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08

@@ -15,7 +15,7 @@ Everything rfiles 0.18.0 fixed is in here: safer copying through links, a trash 
 
 ## Install
 
-Cut-and-paste, one line per system — each downloads the package and installs it. On ARM machines (Raspberry Pi and the like) use the `_arm64.deb`, `.aarch64.rpm` or `.aarch64.flatpak` files instead.
+Cut-and-paste, one line per system (x86_64) — each downloads the package and installs it.
 
 **Debian 12+, Ubuntu 22.04+ and other .deb systems**
 

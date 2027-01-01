@@ -1,7 +1,10 @@
 name: Linux release
 
-# Builds the Linux packages (.deb, .rpm and Flatpak for x86_64 and aarch64, the Arch package)
+# Builds the Linux packages (.deb, .rpm and Flatpak for x86_64, the Arch package)
 # for a tag and attaches them to that tag's GitHub release.
+#
+# Per Tim's rule (2027-01-01) TimFolders releases are cut on P620 by the release
+# script in docs/P620-WORKFLOW.md; this workflow stays as a fallback.
 #
 # To release: change packaging/linux/RELEASE to the new tag (v0.5.2-linux.1) and
 # packaging/linux/release-notes.md to its notes, in a PR. When it lands on main this creates

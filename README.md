@@ -18,8 +18,6 @@ wget https://github.com/TomAn-Ydx/TimFolders/releases/download/v0.1.0/timfolders
 sudo apt install ./timfolders_0.1.0-1_amd64.deb
 ```
 
-On ARM machines use the `_arm64.deb` file instead.
-
 ### Fedora, openSUSE and other .rpm systems
 
 ```sh
@@ -27,8 +25,6 @@ wget https://github.com/TomAn-Ydx/TimFolders/releases/download/v0.1.0/timfolders
 sudo dnf install ./timfolders-0.1.0-1.x86_64.rpm      # Fedora
 sudo zypper install ./timfolders-0.1.0-1.x86_64.rpm   # openSUSE
 ```
-
-On ARM machines use the `.aarch64.rpm` file instead.
 
 ### Arch, CachyOS, Manjaro and other Arch systems
 
@@ -45,8 +41,6 @@ sudo pacman -U ./timfolders-git-*.pkg.tar.zst
 wget https://github.com/TomAn-Ydx/TimFolders/releases/download/v0.1.0/timfolders-0.1.0-x86_64.flatpak
 flatpak install --user ./timfolders-0.1.0-x86_64.flatpak
 ```
-
-On ARM machines use the `.aarch64.flatpak` file instead.
 
 ### From source
 
