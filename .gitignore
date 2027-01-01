@@ -9,3 +9,6 @@
 /build-flatpak/
 /.flatpak-builder/
 /repo/
+# P620 dev environment (local only)
+*P620*
+README-P620-BUILD.md
