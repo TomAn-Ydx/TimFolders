@@ -16,6 +16,7 @@
 //! | rar 1.5 - 5 (incl. `.partN.rar`, `.r00` sets) | yes | no | no | read (RAR 3 - 5) |
 //! | iso (ISO 9660 + Rock Ridge + Joliet, UDF 1.02 - 2.01) | yes | no | no | no |
 //! | squashfs 4.0 (`.squashfs` / `.sqfs`, AppImage, snap) | yes | no | no | no |
+//! | deb, rpm (ar / cpio containers) | yes | no | no | no |
 //!
 //! Split volumes (`name.7z.001`, `name.zip.001`, `name.tar.zst.001`, `name.001`, `name.iso.001`)
 //! are read through one chained reader; give the first part (`.001`). The inner format comes from
@@ -55,6 +56,7 @@ mod edit;
 mod iso;
 mod own;
 mod parwrite;
+mod pkg;
 mod rar;
 mod squashfs;
 mod volume;
@@ -272,6 +274,8 @@ enum Kind {
     Rar,
     Iso,
     Squashfs,
+    Deb,
+    Rpm,
 }
 
 /// (suffix, kind) — longest suffixes first.
@@ -292,6 +296,8 @@ const SUFFIXES: &[(&str, Kind)] = &[
     (".appimage", Kind::Squashfs),
     (".snap", Kind::Squashfs),
     (".sqfs", Kind::Squashfs),
+    (".deb", Kind::Deb),
+    (".rpm", Kind::Rpm),
     (".7z", Kind::SevenZ),
     (".tar", Kind::Tar),
     (".gz", Kind::Gz),
@@ -307,7 +313,7 @@ const SUFFIXES: &[(&str, Kind)] = &[
 
 /// Extensions (without dot) that [`list`] / [`extract`] can read.
 pub fn formats() -> &'static [&'static str] {
-    &["zip", "7z", "rar", "iso", "squashfs", "sqfs", "appimage", "snap", "tar", "tar.gz", "tgz", "tar.zst", "tzst", "tar.xz", "txz", "tar.bz2", "tbz2", "tbz", "gz", "xz", "zst", "bz2", "001", "cbz", "cbr", "cb7", "cbt"]
+    &["zip", "7z", "rar", "iso", "squashfs", "sqfs", "appimage", "snap", "deb", "rpm", "tar", "tar.gz", "tgz", "tar.zst", "tzst", "tar.xz", "txz", "tar.bz2", "tbz2", "tbz", "gz", "xz", "zst", "bz2", "001", "cbz", "cbr", "cb7", "cbt"]
 }
 
 /// Whether `path` has an extension we can read.
@@ -530,6 +536,12 @@ impl<R: Read> Read for Counting<R> {
     }
 }
 
+impl<R: Read + Seek> Seek for Counting<R> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(pos)
+    }
+}
+
 /// Opens the (decompressed) byte stream of a tar / single-file archive.
 fn open_stream(kind: Kind, path: &Path, counter: Rc<Cell<u64>>) -> Result<Box<dyn Read>> {
     let f = open_source(path).with_context(|| format!("Couldn't open the archive: {}", path.display()))?;
@@ -540,7 +552,7 @@ fn open_stream(kind: Kind, path: &Path, counter: Rc<Cell<u64>>) -> Result<Box<dy
         Kind::TarZst | Kind::Zst => Box::new(BufReader::with_capacity(CHUNK, zstd::Decoder::with_buffer(raw)?)),
         Kind::TarXz | Kind::Xz => Box::new(BufReader::with_capacity(CHUNK, lzma_rust2::XzReader::new(raw, true))),
         Kind::TarBz2 | Kind::Bz2 => Box::new(BufReader::with_capacity(CHUNK, bzip2::read::MultiBzDecoder::new(raw))),
-        Kind::Zip | Kind::SevenZ | Kind::Rar | Kind::Iso | Kind::Squashfs => unreachable!("not a stream format"),
+        Kind::Zip | Kind::SevenZ | Kind::Rar | Kind::Iso | Kind::Squashfs | Kind::Deb | Kind::Rpm => unreachable!("not a stream format"),
     })
 }
 
@@ -663,6 +675,7 @@ pub fn list_with(path: &Path, opts: &Options) -> Result<Vec<ArchiveEntry>> {
         Kind::Rar => rar::list(path, opts),
         Kind::Iso => iso::list(path, opts),
         Kind::Squashfs => squashfs::list(path, opts),
+        Kind::Deb | Kind::Rpm => pkg::list(kind, path, opts),
         k if is_tar(k) => {
             let mut out = Vec::new();
             let counter = Rc::new(Cell::new(0));
@@ -959,6 +972,7 @@ pub fn extract_with(
         Kind::Rar => rar::extract(archive, dest_dir, opts, progress, cancelled),
         Kind::Iso => iso::extract(archive, dest_dir, opts, progress, cancelled),
         Kind::Squashfs => squashfs::extract(archive, dest_dir, opts, progress, cancelled),
+        Kind::Deb | Kind::Rpm => pkg::extract(kind, archive, dest_dir, opts, progress, cancelled),
         k if is_tar(k) => extract_tar(k, archive, dest_dir, opts, progress, cancelled),
         k => extract_single(k, archive, dest_dir, progress, cancelled),
     }
@@ -2148,6 +2162,61 @@ mod tests {
     }
 
     #[test]
+    fn deb_and_rpm_open_like_folders() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+        // a DEB: a real ar archive whose data.tar.gz carries the tree (and a symlink)
+        let deb = data.join("deb/tiny.deb");
+        let listed = list(&deb).unwrap();
+        let names: Vec<&str> = listed.iter().map(|e| e.path.as_str()).collect();
+        assert!(names.contains(&"usr/bin/selam"), "{names:?}");
+        assert!(names.contains(&"usr") && names.contains(&"usr/bin"), "{names:?}");
+        assert!(!names.iter().any(|n| n.contains("baglantı")), "the symlink is left out: {names:?}");
+        let selam = listed.iter().find(|e| e.path == "usr/bin/selam").unwrap();
+        assert!(!selam.is_dir && selam.size == 23 && selam.modified_ms > 0);
+        let out = tmp("deb");
+        let es = extract(&deb, &out.join("d"), &mut |_| {}, &|| false).unwrap();
+        assert_eq!(es.files, 1);
+        assert_eq!(es.skipped, 1, "the symlink is counted, as for tars");
+        assert_eq!(fs::read(out.join("d/usr/bin/selam")).unwrap(), b"#!/bin/sh\necho merhaba\n");
+        let _ = fs::remove_dir_all(&out);
+        // an RPM: lead + two headers + a gzip'd cpio; its payload names files only
+        let rpm = data.join("rpm/tiny.rpm");
+        let listed = list(&rpm).unwrap();
+        let names: Vec<&str> = listed.iter().map(|e| e.path.as_str()).collect();
+        assert!(names.contains(&"usr/bin/selam"), "{names:?}");
+        assert!(names.contains(&"usr") && names.contains(&"usr/bin"), "the unnamed folders are added: {names:?}");
+        let out = tmp("rpm");
+        let es = extract(&rpm, &out.join("d"), &mut |_| {}, &|| false).unwrap();
+        assert_eq!(es.files, 1);
+        assert_eq!(fs::read(out.join("d/usr/bin/selam")).unwrap(), b"#!/bin/sh\necho merhaba dunya\n");
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn deb_rpm_garbage_is_refused() {
+        let out = tmp("pkg-garbage");
+        fs::write(out.join("x.deb"), b"this is not an ar archive, just words").unwrap();
+        assert!(list(&out.join("x.deb")).is_err());
+        // an RPM lead with no signature header behind it
+        let mut rpm = vec![0xed, 0xab, 0xee, 0xdb];
+        rpm.resize(96, 0);
+        rpm.extend_from_slice(&[0u8; 32]);
+        fs::write(out.join("y.rpm"), &rpm).unwrap();
+        assert!(list(&out.join("y.rpm")).is_err());
+        // a well-formed RPM whose payload is compressed with nothing we know
+        let mut rpm = vec![0xed, 0xab, 0xee, 0xdb];
+        rpm.resize(96, 0);
+        let header = [0x8e, 0xad, 0xe8, 0x01, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        rpm.extend_from_slice(&header);
+        rpm.resize((rpm.len() + 7) / 8 * 8, 0); // the signature header's padding
+        rpm.extend_from_slice(&header);
+        rpm.extend_from_slice(b"nonsense payload");
+        fs::write(out.join("z.rpm"), &rpm).unwrap();
+        assert!(list(&out.join("z.rpm")).is_err());
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
     fn sanitize_cases() {
         assert!(sanitize("../x").is_err());
         assert!(sanitize("a/../../x").is_err());
@@ -3004,7 +3073,7 @@ mod tests {
         fs::write(out.join("s.zip.001"), b"PK\x03\x04").unwrap();
         let src = out.join("n.txt");
         fs::write(&src, "x").unwrap();
-        for f in ["not.txt.gz", "r.rar", "d.iso", "s.zip.001", "yok.docx", "x.squashfs", "y.appimage", "z.snap"] {
+        for f in ["not.txt.gz", "r.rar", "d.iso", "s.zip.001", "yok.docx", "x.squashfs", "y.appimage", "z.snap", "p.deb", "q.rpm"] {
             let p = out.join(f);
             assert!(!is_editable(&p), "{f}");
             let e = add(&p, &[src.clone()], "", &Options::default(), &mut |_| {}, &|| false).unwrap_err();
@@ -3033,6 +3102,7 @@ mod tests {
     fn formats_listed() {
         assert!(formats().contains(&"7z") && formats().contains(&"tar.zst"));
         assert!(formats().contains(&"squashfs") && formats().contains(&"appimage") && formats().contains(&"snap") && formats().contains(&"sqfs"));
+        assert!(formats().contains(&"deb") && formats().contains(&"rpm"));
         assert!(is_supported(Path::new("a.TAR.GZ")) && !is_supported(Path::new("a.docx")));
     }
 

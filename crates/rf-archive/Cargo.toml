@@ -24,6 +24,7 @@ hadris-udf.workspace = true
 hadris-storage.workspace = true
 fs_squashfs.workspace = true
 fs_core.workspace = true
+lz4_flex.workspace = true
 
 chrono.workspace = true
 libc = "0.2"

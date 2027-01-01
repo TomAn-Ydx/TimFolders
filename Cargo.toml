@@ -62,6 +62,7 @@ lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "x
 # squashfs images, AppImages and snaps (pure Rust)
 fs_squashfs = { package = "rust-fs-squashfs", version = "0.6" }
 fs_core = { package = "rust-fs-core", version = "0.5" }
+lz4_flex = "0.11"
 
 [profile.dev]
 # Keep debug builds snappy: optimize deps, keep our code debuggable.
