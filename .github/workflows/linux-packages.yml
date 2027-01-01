@@ -141,6 +141,7 @@ jobs:
           {
             git config --global --add safe.directory "$GITHUB_WORKSPACE"
             version=$(packaging/linux/version.sh)
+            echo "$version" > version.txt
             echo "version: $version"
             flatpak --version
             flatpak-builder --version
@@ -152,6 +153,8 @@ jobs:
             flatpak-builder --disable-rofiles-fuse --force-clean \
               --repo=repo build-flatpak packaging/flatpak/io.github.TomAnYdx.TimFolders.yml
           } 2>&1 | tee build.log
+          # the group above ran in a pipe's subshell, so $version did not survive it
+          version=$(cat version.txt)
           mkdir dist
           # installing the bundle fetches the runtime from Flathub
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
