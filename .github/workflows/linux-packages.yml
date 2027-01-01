@@ -135,19 +135,34 @@ jobs:
           fetch-depth: 0
       - name: Build
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          version=$(packaging/linux/version.sh)
-          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          # the image has the Platform and Sdk; only the Rust extension is missing
-          retry() { for i in 1 2 3; do "$@" && return 0; echo "attempt $i of 3 failed: $*"; [ $i = 3 ] || sleep 15; done; return 1; }
-          retry flatpak install -y --noninteractive flathub org.freedesktop.Sdk.Extension.rust-stable//26.08
-          flatpak-builder --disable-rofiles-fuse --force-clean \
-            --repo=repo build-flatpak packaging/flatpak/io.github.TomAnYdx.TimFolders.yml
+          # everything into a log: on failure it goes up as an artifact (this repo is public,
+          # so the artifact is downloadable without a login even where the job log isn't)
+          set -o pipefail
+          {
+            git config --global --add safe.directory "$GITHUB_WORKSPACE"
+            version=$(packaging/linux/version.sh)
+            echo "version: $version"
+            flatpak --version
+            flatpak-builder --version
+            flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+            flatpak remotes
+            # the image has the Platform and Sdk; only the Rust extension is missing
+            retry() { for i in 1 2 3; do "$@" && return 0; echo "attempt $i of 3 failed: $*"; [ $i = 3 ] || sleep 15; done; return 1; }
+            retry flatpak install -y --noninteractive flathub org.freedesktop.Sdk.Extension.rust-stable//26.08
+            flatpak-builder --disable-rofiles-fuse --force-clean \
+              --repo=repo build-flatpak packaging/flatpak/io.github.TomAnYdx.TimFolders.yml
+          } 2>&1 | tee build.log
           mkdir dist
           # installing the bundle fetches the runtime from Flathub
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
             repo "dist/timfolders-$version.${{ matrix.arch }}.flatpak" io.github.TomAnYdx.TimFolders
           ls -l dist
+      - name: The build log, when it failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flatpak-build-log-${{ matrix.arch }}
+          path: build.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: timfolders-flatpak-${{ matrix.arch }}
