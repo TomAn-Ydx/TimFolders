@@ -59,6 +59,9 @@ hadris-io = "3.0.0-rc.3"
 hadris-udf = { version = "3.0.0-rc.3", default-features = false, features = ["std", "sync"] }
 hadris-storage = "3.0.0-rc.3"
 lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz", "encoder"] }
+# squashfs images, AppImages and snaps (pure Rust)
+fs_squashfs = { package = "rust-fs-squashfs", version = "0.6" }
+fs_core = { package = "rust-fs-core", version = "0.5" }
 
 [profile.dev]
 # Keep debug builds snappy: optimize deps, keep our code debuggable.

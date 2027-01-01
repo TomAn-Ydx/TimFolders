@@ -16,7 +16,7 @@ use crate::t;
 /// Archive types that open like folders (single-stream .gz/.xz/.zst files open normally).
 pub fn is_browsable(p: &Path) -> bool {
     let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    [".zip", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2", ".tbz", ".jar", ".apk", ".nupkg", ".vsix", ".rar", ".iso"]
+    [".zip", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2", ".tbz", ".jar", ".apk", ".nupkg", ".vsix", ".rar", ".iso", ".squashfs", ".sqfs", ".appimage", ".snap"]
         .iter()
         .any(|s| n.ends_with(s))
         // first part of a split archive (name.7z.001, name.zip.001…)
@@ -291,7 +291,7 @@ pub fn ask_password(archive: PathBuf, wrong: bool, window: &mut gpui_kit::Window
 /// access): safe on the UI thread and a fast negative for `split`.
 fn is_browsable_name(p: &Path) -> bool {
     let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    [".zip", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2", ".tbz", ".jar", ".apk", ".nupkg", ".vsix", ".rar", ".iso"]
+    [".zip", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2", ".tbz", ".jar", ".apk", ".nupkg", ".vsix", ".rar", ".iso", ".squashfs", ".sqfs", ".appimage", ".snap"]
         .iter()
         .any(|s| n.ends_with(s))
         || n.ends_with(".001")

@@ -4,7 +4,8 @@
 //! Windows-only (ZIP timestamps go through the Windows time-zone APIs). Every function here is
 //! blocking (disk + CPU): call off the UI thread. Rust / C dependencies: `zip`, `sevenz-rust2`,
 //! `tar` + `flate2` / `zstd` / `lzma-rust2` / `bzip2` (libbz2-rs, pure Rust), our own `rarchive`
-//! (RAR, and ZIP / 7z reading), `hadris-iso` / `hadris-udf` (pure Rust).
+//! (RAR, and ZIP / 7z reading), `hadris-iso` / `hadris-udf` (pure Rust), `rust-fs-squashfs`
+//! (pure Rust).
 //!
 //! | Format | List / extract | Create | Add / delete | Password |
 //! |---|---|---|---|---|
@@ -14,6 +15,7 @@
 //! | gz, xz, zst, bz2 (single file) | yes | no | no | no |
 //! | rar 1.5 - 5 (incl. `.partN.rar`, `.r00` sets) | yes | no | no | read (RAR 3 - 5) |
 //! | iso (ISO 9660 + Rock Ridge + Joliet, UDF 1.02 - 2.01) | yes | no | no | no |
+//! | squashfs 4.0 (`.squashfs` / `.sqfs`, AppImage, snap) | yes | no | no | no |
 //!
 //! Split volumes (`name.7z.001`, `name.zip.001`, `name.tar.zst.001`, `name.001`, `name.iso.001`)
 //! are read through one chained reader; give the first part (`.001`). The inner format comes from
@@ -28,6 +30,8 @@
 //!   as `x.rar.001` is not supported.
 //! * UDF 2.50+ (metadata / virtual partitions: Blu-ray, rewritable media) and multi-session ISOs.
 //! * Spanned zips in the `.z01` style (only 7-Zip style `.001` splits).
+//! * Type-1 AppImages (the old `.dir` layout, without a SquashFS payload) — only type 2, the
+//!   ELF with an appended SquashFS, opens.
 //! * Editing: 7z loses its solid layout, tar entries other than files / dirs / links are
 //!   dropped, non-UTF-8 tar names are rewritten lossily; archives are rewritten as a whole.
 //!
@@ -52,6 +56,7 @@ mod iso;
 mod own;
 mod parwrite;
 mod rar;
+mod squashfs;
 mod volume;
 mod winrar;
 mod zipwrite;
@@ -266,6 +271,7 @@ enum Kind {
     Bz2,
     Rar,
     Iso,
+    Squashfs,
 }
 
 /// (suffix, kind) — longest suffixes first.
@@ -282,6 +288,10 @@ const SUFFIXES: &[(&str, Kind)] = &[
     (".zip", Kind::Zip),
     (".rar", Kind::Rar),
     (".iso", Kind::Iso),
+    (".squashfs", Kind::Squashfs),
+    (".appimage", Kind::Squashfs),
+    (".snap", Kind::Squashfs),
+    (".sqfs", Kind::Squashfs),
     (".7z", Kind::SevenZ),
     (".tar", Kind::Tar),
     (".gz", Kind::Gz),
@@ -297,7 +307,7 @@ const SUFFIXES: &[(&str, Kind)] = &[
 
 /// Extensions (without dot) that [`list`] / [`extract`] can read.
 pub fn formats() -> &'static [&'static str] {
-    &["zip", "7z", "rar", "iso", "tar", "tar.gz", "tgz", "tar.zst", "tzst", "tar.xz", "txz", "tar.bz2", "tbz2", "tbz", "gz", "xz", "zst", "bz2", "001", "cbz", "cbr", "cb7", "cbt"]
+    &["zip", "7z", "rar", "iso", "squashfs", "sqfs", "appimage", "snap", "tar", "tar.gz", "tgz", "tar.zst", "tzst", "tar.xz", "txz", "tar.bz2", "tbz2", "tbz", "gz", "xz", "zst", "bz2", "001", "cbz", "cbr", "cb7", "cbt"]
 }
 
 /// Whether `path` has an extension we can read.
@@ -530,7 +540,7 @@ fn open_stream(kind: Kind, path: &Path, counter: Rc<Cell<u64>>) -> Result<Box<dy
         Kind::TarZst | Kind::Zst => Box::new(BufReader::with_capacity(CHUNK, zstd::Decoder::with_buffer(raw)?)),
         Kind::TarXz | Kind::Xz => Box::new(BufReader::with_capacity(CHUNK, lzma_rust2::XzReader::new(raw, true))),
         Kind::TarBz2 | Kind::Bz2 => Box::new(BufReader::with_capacity(CHUNK, bzip2::read::MultiBzDecoder::new(raw))),
-        Kind::Zip | Kind::SevenZ | Kind::Rar | Kind::Iso => unreachable!("not a stream format"),
+        Kind::Zip | Kind::SevenZ | Kind::Rar | Kind::Iso | Kind::Squashfs => unreachable!("not a stream format"),
     })
 }
 
@@ -652,6 +662,7 @@ pub fn list_with(path: &Path, opts: &Options) -> Result<Vec<ArchiveEntry>> {
         }
         Kind::Rar => rar::list(path, opts),
         Kind::Iso => iso::list(path, opts),
+        Kind::Squashfs => squashfs::list(path, opts),
         k if is_tar(k) => {
             let mut out = Vec::new();
             let counter = Rc::new(Cell::new(0));
@@ -947,6 +958,7 @@ pub fn extract_with(
         Kind::SevenZ => extract_7z(archive, dest_dir, opts, progress, cancelled),
         Kind::Rar => rar::extract(archive, dest_dir, opts, progress, cancelled),
         Kind::Iso => iso::extract(archive, dest_dir, opts, progress, cancelled),
+        Kind::Squashfs => squashfs::extract(archive, dest_dir, opts, progress, cancelled),
         k if is_tar(k) => extract_tar(k, archive, dest_dir, opts, progress, cancelled),
         k => extract_single(k, archive, dest_dir, progress, cancelled),
     }
@@ -2085,6 +2097,57 @@ mod tests {
     }
 
     #[test]
+    fn squashfs_snap_and_appimage_open_like_folders() {
+        let arch = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/squashfs/tiny.squashfs");
+        let out = tmp("squashfs");
+        let listed = list(&arch).unwrap();
+        let names: Vec<&str> = listed.iter().map(|e| e.path.as_str()).collect();
+        assert!(names.contains(&"selam.txt") && names.contains(&"buyuk.bin"), "{names:?}");
+        assert!(names.contains(&"klasör") && names.contains(&"klasör/notlar.md"), "{names:?}");
+        assert!(!names.iter().any(|n| n.starts_with("baglantı")), "the symlink is left out, as for ISOs: {names:?}");
+        let merhaba = "merhaba dünya\n";
+        let f = listed.iter().find(|e| e.path == "selam.txt").unwrap();
+        assert_eq!(f.size, merhaba.len() as u64);
+        assert!(!f.is_dir && f.modified_ms > 0);
+        assert!(listed.iter().find(|e| e.path == "klasör").unwrap().is_dir);
+        let dest = out.join("d");
+        let es = extract(&arch, &dest, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(es.files, 3);
+        assert_eq!(fs::read(dest.join("selam.txt")).unwrap(), merhaba.as_bytes());
+        assert_eq!(fs::read(dest.join("klasör/notlar.md")).unwrap(), b"# notlar\n");
+        assert_eq!(fs::read(dest.join("buyuk.bin")).unwrap().len(), 20000);
+        // .snap: the same image under the snap name (its superblock is at 0)
+        let snap = out.join("uygulama.snap");
+        fs::write(&snap, fs::read(&arch).unwrap()).unwrap();
+        assert_eq!(list(&snap).unwrap().len(), listed.len());
+        // .appimage: an ELF runtime in front, the payload after it (found by its magic)
+        let mut app = b"\x7fELF\x02\x01\x01\x00".to_vec();
+        app.resize(4096, 0);
+        app.extend_from_slice(&fs::read(&arch).unwrap());
+        let app_path = out.join("Program.AppImage");
+        fs::write(&app_path, &app).unwrap();
+        assert_eq!(list(&app_path).unwrap().len(), listed.len());
+        let es2 = extract(&app_path, &out.join("d2"), &mut |_| {}, &|| false).unwrap();
+        assert_eq!(es2.files, 3);
+        assert_eq!(fs::read(out.join("d2/selam.txt")).unwrap(), merhaba.as_bytes());
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn squashfs_garbage_is_refused() {
+        let out = tmp("sqfs-garbage");
+        fs::write(out.join("x.squashfs"), vec![7u8; 100_000]).unwrap();
+        assert!(list(&out.join("x.squashfs")).is_err());
+        // a plain ELF without a payload: a type-1 AppImage, or any other binary
+        let mut elf = b"\x7fELF".to_vec();
+        elf.resize(4096, 0);
+        elf.extend_from_slice(&[3u8; 1000]);
+        fs::write(out.join("y.appimage"), &elf).unwrap();
+        assert!(list(&out.join("y.appimage")).is_err());
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
     fn sanitize_cases() {
         assert!(sanitize("../x").is_err());
         assert!(sanitize("a/../../x").is_err());
@@ -2941,7 +3004,7 @@ mod tests {
         fs::write(out.join("s.zip.001"), b"PK\x03\x04").unwrap();
         let src = out.join("n.txt");
         fs::write(&src, "x").unwrap();
-        for f in ["not.txt.gz", "r.rar", "d.iso", "s.zip.001", "yok.docx"] {
+        for f in ["not.txt.gz", "r.rar", "d.iso", "s.zip.001", "yok.docx", "x.squashfs", "y.appimage", "z.snap"] {
             let p = out.join(f);
             assert!(!is_editable(&p), "{f}");
             let e = add(&p, &[src.clone()], "", &Options::default(), &mut |_| {}, &|| false).unwrap_err();
@@ -2969,6 +3032,7 @@ mod tests {
     #[test]
     fn formats_listed() {
         assert!(formats().contains(&"7z") && formats().contains(&"tar.zst"));
+        assert!(formats().contains(&"squashfs") && formats().contains(&"appimage") && formats().contains(&"snap") && formats().contains(&"sqfs"));
         assert!(is_supported(Path::new("a.TAR.GZ")) && !is_supported(Path::new("a.docx")));
     }
 
