@@ -2442,9 +2442,20 @@ impl Workspace {
             return None;
         }
         
+        // Settings → Appearance → "Desktop icons": the rows carry the folder's own desktop
+        // picture, the same the file list draws; rfiles' glyph stands in while it loads and
+        // whenever the setting is off.
+        let themed = cx.global::<crate::settings::Settings>().desktop_icons;
         let mut rows: Vec<Stateful<Div>> = Vec::new();
         for (i, path) in self.addr_history.iter().enumerate() {
             let target = path.clone();
+            let mut icon_el: AnyElement = Icon::new(L::Folder).size(px(14.)).text_color(p.accent).into_any_element();
+            if themed {
+                let names = rf_linux::xdg_icons::cached_directory_icon_names(path);
+                if let Some(im) = self.images.update(cx, |c, cx| c.theme_icon_named(&names, TAB_ICON_PX, cx)) {
+                    icon_el = img(im).size(px(16.)).into_any_element();
+                }
+            }
             rows.push(
                 h_flex()
                     .id(("addr-history", i))
@@ -2457,7 +2468,7 @@ impl Workspace {
                     .text_sm()
                     .hover(|s| s.bg(p.hover))
                     .cursor_pointer()
-                    .child(Icon::new(L::Folder).size(px(14.)).text_color(p.accent))
+                    .child(icon_el)
                     .child(div().overflow_hidden().text_overflow(crate::theme::ellipsis()).whitespace_nowrap().child(path.to_string_lossy().into_owned()))
                     .on_mouse_down(
                         MouseButton::Left,
