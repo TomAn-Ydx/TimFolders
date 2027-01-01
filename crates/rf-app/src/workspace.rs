@@ -182,6 +182,10 @@ pub struct Workspace {
     addr_suggest: Vec<PathBuf>,
     addr_scroll: ScrollHandle,
     addr_sel: Option<usize>,
+    /// Address-bar history dropdown (chevron button): open/closed, paths, and scroll.
+    addr_history_open: bool,
+    addr_history: Vec<PathBuf>,
+    addr_history_scroll: ScrollHandle,
     _addr_task: Option<Task<()>>,
     /// Resolving an address-bar path (stat/nearest folder) on a worker before navigating.
     _addr_nav_task: Option<Task<()>>,
@@ -925,6 +929,9 @@ impl Workspace {
             addr_suggest: Vec::new(),
             addr_scroll: ScrollHandle::new(),
             addr_sel: None,
+            addr_history_open: false,
+            addr_history: Vec::new(),
+            addr_history_scroll: ScrollHandle::new(),
             _addr_task: None,
             _addr_nav_task: None,
             search,
@@ -2418,6 +2425,89 @@ impl Workspace {
         Some(deferred(card).with_priority(2).into_any_element())
     }
 
+    /// Toggles the address bar's history dropdown.
+    fn toggle_address_history(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.addr_history_open = !self.addr_history_open;
+        if self.addr_history_open {
+            // Load up to 20 recent paths from folder history
+            self.addr_history = crate::folder_history::recent(20);
+            self.addr_history_scroll.scroll_to_item(0);
+        }
+        cx.notify();
+    }
+
+    /// Renders the address bar's history dropdown (paths from folder history).
+    fn render_address_history(&self, p: &Palette, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.addr_history_open || self.addr_history.is_empty() {
+            return None;
+        }
+        
+        let mut rows: Vec<Stateful<Div>> = Vec::new();
+        for (i, path) in self.addr_history.iter().enumerate() {
+            let target = path.clone();
+            rows.push(
+                h_flex()
+                    .id(("addr-history", i))
+                    .mx_1()
+                    .px_2()
+                    .h(px(28.))
+                    .gap_2()
+                    .items_center()
+                    .rounded(theme::RADIUS_SM)
+                    .text_sm()
+                    .hover(|s| s.bg(p.hover))
+                    .cursor_pointer()
+                    .child(Icon::new(L::Folder).size(px(14.)).text_color(p.accent))
+                    .child(div().overflow_hidden().text_overflow(crate::theme::ellipsis()).whitespace_nowrap().child(path.to_string_lossy().into_owned()))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.addr_history_open = false;
+                            this.editing_address = false;
+                            this.navigate(Location::Path(target.clone()), window, cx);
+                            this.focus_active(window, cx);
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+        
+        // Show up to 10 items in view (28px each = 280px), rest with scrollbar
+        let max_px = 280.0;
+        let mut card = v_flex()
+            .absolute()
+            .top(px(38.))
+            .left_0()
+            .right_0()
+            .occlude()
+            .rounded(theme::RADIUS)
+            .bg(p.card_bg)
+            .border_1()
+            .border_color(p.border)
+            .shadow_lg()
+            .child(
+                v_flex()
+                    .id("addr-history-scroll")
+                    .py_1()
+                    .max_h(px(max_px))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.addr_history_scroll)
+                    .children(rows),
+            );
+        
+        // Add scrollbar if more than 10 items
+        if self.addr_history.len() > 10 {
+            card = card.child(
+                Scrollbar::vertical(&self.addr_history_scroll)
+                    .id("addr-history-scrollbar")
+                    .mode(crate::settings::vertical_scrollbar_mode(cx)),
+            );
+        }
+        
+        Some(deferred(card).with_priority(3).into_any_element())
+    }
+
     /// F4: shows the active tab's terminal pane (starting a shell the first time) or hides it.
     fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Settings has no folder to run a shell in, and the pane would overlap it
@@ -3736,7 +3826,28 @@ impl Workspace {
             }))
             .when(searching, |d| d.child(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary)))
             .child(div().flex_1().min_w_0().overflow_hidden().child(field))
+            // History chevron button (only when not searching and not editing)
+            .when(!searching && !self.editing_address, |d| {
+                d.child(
+                    div()
+                        .id("addr-history-chevron")
+                        .flex_none()
+                        .size(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(theme::RADIUS_SM)
+                        .hover(|s| s.bg(p.hover))
+                        .when(self.addr_history_open, |d| d.bg(p.selection))
+                        .child(Icon::new(L::ChevronDown).size(px(14.)).text_color(p.text_secondary))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_address_history(window, cx);
+                        })),
+                )
+            })
             .children(suggestions.filter(|_| !searching))
+            .children(self.render_address_history(p, window, cx))
             .children(chip)
             // clicking the field starts editing it, like a browser's address bar: the capsule
             // shows the path at rest, a click (or Ctrl+L) turns it into the typing field
