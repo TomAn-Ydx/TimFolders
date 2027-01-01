@@ -8,7 +8,7 @@
 //!
 //! | Format | List / extract | Create | Add / delete | Password |
 //! |---|---|---|---|---|
-//! | zip | yes | yes (deflate / store) | yes (raw copy of untouched entries) | read ZipCrypto + AES; write AES-256 |
+//! | zip | yes (also zstd entries) | yes (deflate / store) | yes (raw copy of untouched entries) | read ZipCrypto + AES; write AES-256 |
 //! | 7z | yes | yes (LZMA2 / copy) | yes (full re-encode) | read + write AES-256 (+ header encryption) |
 //! | tar, tar.gz / tgz, tar.zst / tzst, tar.xz / txz, tar.bz2 / tbz2 | yes | tar.zst only | yes (same codec) | no |
 //! | gz, xz, zst, bz2 (single file) | yes | no | no | no |
@@ -2052,6 +2052,35 @@ mod tests {
         assert!(err.to_string().contains("Unsafe"), "{err}");
         assert!(!out.join("evil.txt").exists());
         assert!(!dest.join("iyi.txt").exists(), "doğrulama yazmadan önce yapılmalı");
+        let _ = fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn zip_zstd_entries_are_listed_and_extracted() {
+        let out = tmp("zstdzip");
+        let arch = out.join("zstd.zip");
+        let text = b"zstd ile sikistirilmis icerik";
+        let data: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
+        {
+            let mut zw = zip::ZipWriter::new(File::create(&arch).unwrap());
+            let o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Zstd);
+            zw.start_file("icindekiler/dosya.txt", o).unwrap();
+            zw.write_all(text).unwrap();
+            zw.start_file("ikinci.bin", o).unwrap();
+            zw.write_all(&data).unwrap();
+            zw.finish().unwrap();
+        }
+        // the listing sees the entries with their uncompressed sizes
+        let listed = list(&arch).unwrap();
+        let f = listed.iter().find(|e| e.path == "icindekiler/dosya.txt").expect("the entry is listed");
+        assert_eq!(f.size, text.len() as u64);
+        assert!(!f.encrypted);
+        // extraction returns the original bytes
+        let dest = out.join("hedef");
+        let es = extract(&arch, &dest, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(es.files, 2);
+        assert_eq!(fs::read(dest.join("icindekiler/dosya.txt")).unwrap(), text);
+        assert_eq!(fs::read(dest.join("ikinci.bin")).unwrap(), data);
         let _ = fs::remove_dir_all(&out);
     }
 
