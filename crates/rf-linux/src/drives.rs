@@ -85,6 +85,82 @@ fn unescape(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The place as the user knows it, for the rows that say where an item lives: a folder inside
+/// a kio-fuse or gvfs mount reads as its network URL (`smb://nas/media/Films`); a folder inside
+/// a disk image's mount reads as the image file with the inner path behind it
+/// (`/home/me/ubuntu.iso/pool/main`), the way an archive's inside already reads; a kernel CIFS,
+/// SMB or NFS mount reads as its URL; anything else as itself. The mount table and sysfs only —
+/// no D-Bus, nothing that can block.
+pub fn display_place(place: &Path) -> String {
+    if let Some(url) = crate::remote::display_url(place) {
+        return url;
+    }
+    // the deepest mount standing over the place
+    let (point, fs, src) = mounts()
+        .iter()
+        .filter(|(p, _, _)| place == p.as_path() || place.starts_with(p))
+        .max_by_key(|(p, _, _)| p.components().count())
+        .map(|(p, f, s)| (p.clone(), f.clone(), s.clone()))
+        .unwrap_or_default();
+    let point = PathBuf::from(point);
+    let rest = place.strip_prefix(&point).unwrap_or(place.as_ref());
+    if src.starts_with("//") {
+        // a kernel CIFS / SMB mount: //server/share is smb://server/share
+        return place_alias(&format!("smb://{}", &src[2..]), rest);
+    }
+    if NETWORK_FS.contains(&fs.as_str()) {
+        if let Some((host, export)) = src.split_once(':') {
+            let url = format!("{}://{host}{}", nfs_scheme(&fs), if export.starts_with('/') { export } else { "" });
+            return place_alias(url.trim_end_matches('/'), rest);
+        }
+    }
+    if let Some(image) = loop_backing(&src) {
+        return place_alias(&image.to_string_lossy(), rest);
+    }
+    place.to_string_lossy().into_owned()
+}
+
+/// The fs type's URL scheme for a kernel network mount: NFS's own, everything else named after
+/// the file system (smb3 and smbfs are smb, sshfs is sftp…).
+fn nfs_scheme(fs: &str) -> &'static str {
+    match fs {
+        "nfs" | "nfs4" => "nfs",
+        "cifs" | "smb3" | "smbfs" => "smb",
+        "sshfs" | "fuse.sshfs" => "sftp",
+        _ => "network",
+    }
+}
+
+/// The image file a loop device stands for (`/sys/block/loop0/loop/backing_file`), through the
+/// partition's disk when the mount is one; None when sysfs has no note of it.
+fn loop_backing(src: &str) -> Option<PathBuf> {
+    let name = src.strip_prefix("/dev/")?;
+    let real = std::fs::canonicalize(format!("/dev/{name}")).ok()?;
+    let dev = real.file_name()?.to_string_lossy().into_owned();
+    let sys = Path::new("/sys/class/block").join(&dev);
+    let disk = std::fs::canonicalize(&sys).ok().and_then(|p| {
+        if p.join("partition").exists() {
+            p.parent().map(Path::to_path_buf)
+        } else {
+            Some(p)
+        }
+    })?;
+    let image = std::fs::read_to_string(disk.join("loop").join("backing_file")).ok()?;
+    let image = PathBuf::from(image.trim());
+    (!image.as_os_str().is_empty()).then_some(image)
+}
+
+/// A base (a URL or an image file) with the inner path behind it.
+fn place_alias(base: &str, rest: &Path) -> String {
+    let rest = rest.to_string_lossy();
+    let rest = rest.strip_prefix('/').unwrap_or(&rest);
+    if rest.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}/{rest}")
+    }
+}
+
 /// Whether a block device is removable (`/sys/block/<dev>/removable`, USB sticks and SD cards).
 fn removable_dev(src: &str) -> bool {
     let Some(name) = src.strip_prefix("/dev/") else { return false };
@@ -592,4 +668,32 @@ pub fn open_disk_tool(tool: DiskTool, device: &str) -> anyhow::Result<()> {
         c.args(["--block-device", device]);
     }
     crate::shell::spawn_detached(&mut c).map_err(|e| anyhow::anyhow!("{}: {e}", tool.program()))
+}
+
+#[cfg(test)]
+mod display_place_tests {
+    use super::{display_place, nfs_scheme, place_alias};
+    use std::path::Path;
+
+    #[test]
+    fn an_alias_takes_the_inner_path_behind_it() {
+        assert_eq!(place_alias("/home/me/ubuntu.iso", Path::new("/pool/main")), "/home/me/ubuntu.iso/pool/main");
+        // standing on the image itself: no trailing slash
+        assert_eq!(place_alias("/home/me/ubuntu.iso", Path::new("")), "/home/me/ubuntu.iso");
+        assert_eq!(place_alias("smb://nas/media", Path::new("/Films")), "smb://nas/media/Films");
+        assert_eq!(place_alias("sftp://me@box:2222", Path::new("/")), "sftp://me@box:2222");
+    }
+
+    #[test]
+    fn kernel_network_file_systems_have_a_scheme() {
+        assert_eq!(nfs_scheme("nfs4"), "nfs");
+        assert_eq!(nfs_scheme("smb3"), "smb");
+        assert_eq!(nfs_scheme("fuse.sshfs"), "sftp");
+    }
+
+    #[test]
+    fn a_plain_folder_keeps_its_path() {
+        // nothing network-like and no image over it: the path itself, on any machine
+        assert_eq!(display_place(Path::new("/home/some/place")), "/home/some/place");
+    }
 }

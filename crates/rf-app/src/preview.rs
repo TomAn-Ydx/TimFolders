@@ -872,7 +872,9 @@ impl Preview {
             .child(prop_row(&p, t!("Modified"), format::datetime(e.modified_ms)))
             .child(prop_row(&p, t!("Created"), format::datetime(e.created_ms)))
             // zero-width space after each separator: long paths wrap at folder boundaries
-            .child(prop_row(&p, t!("Path"), crate::sys::wrap_path(&dir.to_string_lossy())));
+            // a place the user knows by another name (a network URL, an image's inner path)
+            // wears that name here
+            .child(prop_row(&p, t!("Path"), crate::sys::wrap_path(&rf_linux::drives::display_place(&dir))));
         if let Some(link_to) = &self.link_to {
             props = props.child(prop_row(&p, t!("Link To"), crate::sys::wrap_path(link_to)));
         }
