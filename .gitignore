@@ -5,6 +5,8 @@
 /notes/
 /rfilescom/
 /dist/
+# nfpm tarball the P620 release script's container downloads (cleaned up, this is a safety net)
+nfpm_*.tar.gz
 # flatpak-builder
 /build-flatpak/
 /.flatpak-builder/

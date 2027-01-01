@@ -107,6 +107,7 @@ docker run --rm \
       curl -fsSLO "$base/$file"
       curl -fsSL "$base/checksums.txt" | grep " $file\$" | sha256sum -c -
       tar -xzf "$file" -C /usr/local/bin nfpm
+      rm -f "$file"   # the tree has to stay clean for the next release run
     fi
     # its own target dir: P620-native and container builds must not chase each other
     CARGO_TARGET_DIR=target/ubuntu2204 cargo build --locked --release -p rf-app --bins
