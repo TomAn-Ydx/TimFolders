@@ -24,7 +24,7 @@ pub fn is_browsable(p: &Path) -> bool {
 }
 
 /// File types that are programs first and archives second: a double-click runs them instead of
-/// opening the archive view, and the item menu gets a "Show contents" item for what is inside.
+/// opening the archive view, and the item menu gets a "Show Contents" item for what is inside.
 /// An AppImage is the one today — an ELF the file itself runs, wrapping a SquashFS payload that
 /// [`is_browsable`] still reads (listing, extraction, DirectLook). The other archive types
 /// (`.jar`, `.snap`, `.deb`, `.rpm`, …) are not programs the file itself runs, so they keep

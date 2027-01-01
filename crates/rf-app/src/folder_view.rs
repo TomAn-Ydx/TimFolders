@@ -5006,7 +5006,7 @@ impl FolderView {
             && cx.global::<crate::settings::Settings>().browse_archives
             && crate::archive_view::is_browsable(&path)
             // a program-archive (an AppImage) runs on a double-click; its contents come from
-            // the item menu ("Show contents")
+            // the item menu ("Show Contents")
             && !crate::archive_view::runs_as_program(&path);
         if e.is_dir() || browse {
             if cx.global::<crate::settings::Settings>().open_folders_in_new_tab {

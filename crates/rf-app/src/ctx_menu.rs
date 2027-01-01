@@ -157,7 +157,7 @@ impl FolderView {
         // a program-archive (an AppImage) runs on a double-click; its contents stay one click away here
         if items.len() == 1 && crate::archive_view::runs_as_program(&items[0]) && split_inside_item(&items[0]).is_none() {
             let a = items[0].clone();
-            v.push(Item::action(t!("Show contents"), icon(L::FolderOpen), act(me, move |v, _, cx| v.navigate(Location::Path(a.clone()), cx))));
+            v.push(Item::action(t!("Show Contents"), icon(L::FolderOpen), act(me, move |v, _, cx| v.navigate(Location::Path(a.clone()), cx))));
         }
         if single_dir {
             let (a, b) = (target_dir.clone(), target_dir.clone());
