@@ -103,9 +103,9 @@ jobs:
         env:
           # Ed25519 private key (PEM); its public half is packaging/linux/release-key.pub.pem.
           # TimFolders' updater installs only files listed in a SHA256SUMS this key signed.
-          SIGNING_KEY: ${{ secrets.RFILES_SIGNING_KEY }}
+          SIGNING_KEY: ${{ secrets.TIMFOLDERS_SIGNING_KEY }}
         run: |
-          [[ -n "$SIGNING_KEY" ]] || { echo "the RFILES_SIGNING_KEY secret is missing: not publishing unsigned packages" >&2; exit 1; }
+          [[ -n "$SIGNING_KEY" ]] || { echo "the TIMFOLDERS_SIGNING_KEY secret is missing: not publishing unsigned packages" >&2; exit 1; }
           key="$RUNNER_TEMP/release-key.pem"
           (umask 077 && printf '%s\n' "$SIGNING_KEY" > "$key")
           cd dist
