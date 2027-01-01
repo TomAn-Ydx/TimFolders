@@ -15,13 +15,37 @@ Everything rfiles 0.18.0 fixed is in here: safer copying through links, a trash 
 
 ## Install
 
-| System | File | Command |
-| --- | --- | --- |
-| Debian 12+, Ubuntu 22.04+ | `timfolders_…_amd64.deb` / `_arm64.deb` | `sudo apt install ./timfolders_*.deb` |
-| Fedora | `timfolders-….x86_64.rpm` / `.aarch64.rpm` | `sudo dnf install ./timfolders-*.rpm` |
-| openSUSE | the same `.rpm` | `sudo zypper install ./timfolders-*.rpm` |
-| Arch, CachyOS, Manjaro | `timfolders-git-…-x86_64.pkg.tar.zst` | `sudo pacman -U ./timfolders-git-*.pkg.tar.zst` |
-| Any distribution | `timfolders-….x86_64.flatpak` / `.aarch64.flatpak` | `flatpak install --user ./timfolders-*.flatpak` |
+Cut-and-paste, one line per system — each downloads the package and installs it. On ARM machines (Raspberry Pi and the like) use the `_arm64.deb`, `.aarch64.rpm` or `.aarch64.flatpak` files instead.
+
+**Debian 12+, Ubuntu 22.04+ and other .deb systems**
+
+```sh
+wget https://github.com/TomAn-Ydx/TimFolders/releases/download/v0.1.0/timfolders_0.1.0-1_amd64.deb && sudo apt install ./timfolders_0.1.0-1_amd64.deb
+```
+
+**Fedora**
+
+```sh
+wget https://github.com/TomAn-Ydx/TimFolders/releases/download/v0.1.0/timfolders-0.1.0-1.x86_64.rpm && sudo dnf install ./timfolders-0.1.0-1.x86_64.rpm
+```
+
+**openSUSE**
+
+```sh
+wget https://github.com/TomAn-Ydx/TimFolders/releases/download/v0.1.0/timfolders-0.1.0-1.x86_64.rpm && sudo zypper install ./timfolders-0.1.0-1.x86_64.rpm
+```
+
+**Arch, CachyOS, Manjaro** — the package name carries the commit (`timfolders-git-0.1.0.r…`): download the `timfolders-git-…-x86_64.pkg.tar.zst` from the assets below, then
+
+```sh
+sudo pacman -U ./timfolders-git-*.pkg.tar.zst
+```
+
+**Any distribution (Flatpak)**
+
+```sh
+wget https://github.com/TomAn-Ydx/TimFolders/releases/download/v0.1.0/timfolders-0.1.0-x86_64.flatpak && flatpak install --user ./timfolders-0.1.0-x86_64.flatpak
+```
 
 Optional extras for previews and drives: poppler (PDFs), libavif / libheif tools (AVIF, HEIC), LibRaw (camera RAW), FFmpeg (older video formats), udisks2 (mounting drives), kio-fuse or gvfs (network locations), git (git status). The [README](https://github.com/TomAn-Ydx/TimFolders#optional-extras) lists the package names for each distribution.
 
