@@ -23,6 +23,16 @@ pub fn is_browsable(p: &Path) -> bool {
         || (n.ends_with(".001") && rf_archive::is_supported(p))
 }
 
+/// File types that are programs first and archives second: a double-click runs them instead of
+/// opening the archive view, and the item menu gets a "Show contents" item for what is inside.
+/// An AppImage is the one today — an ELF the file itself runs, wrapping a SquashFS payload that
+/// [`is_browsable`] still reads (listing, extraction, DirectLook). The other archive types
+/// (`.jar`, `.snap`, `.deb`, `.rpm`, …) are not programs the file itself runs, so they keep
+/// opening as folders; add to this list if one ever becomes both.
+pub fn runs_as_program(p: &Path) -> bool {
+    p.file_name().map(|n| n.to_string_lossy().to_lowercase().ends_with(".appimage")).unwrap_or(false)
+}
+
 /// WinRAR's Rar.exe (looked up once; RAR creation needs it).
 pub fn winrar() -> Option<PathBuf> {
     static EXE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
@@ -772,6 +782,16 @@ mod tests {
         assert_eq!(split_inside(&zip), None);
         assert_eq!(split_inside(&zip.join("a.txt")), Some((zip.clone(), PathBuf::from("a.txt"))));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An AppImage stays a browsable archive (listing, extraction, DirectLook still read it)
+    /// but is told apart for the double-click, which runs it as a program instead.
+    #[test]
+    fn appimage_is_browsable_and_told_apart() {
+        let p = Path::new("/tmp/Program.AppImage");
+        assert!(is_browsable(p) && runs_as_program(p));
+        assert!(!runs_as_program(Path::new("/tmp/Program.snap")));
+        assert!(!runs_as_program(Path::new("/tmp/appimage")));
     }
 
     /// The kind-aware split gives the same answer as the plain one for a path whose kind the

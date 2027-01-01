@@ -410,9 +410,19 @@ pub fn main() {
         // bounded: an offline network path must not keep the window from appearing for the
         // whole SMB timeout. Undecided after 2 s = treat as a (slow) folder.
         let is_dir = if remote { Some(true) } else { is_dir_bounded(PathBuf::from(&arg), std::time::Duration::from_secs(2)) };
-        // a browsable archive (DirectLook's "TimFolders'ta aç") opens like a folder, here
-        let archive = archive_view::is_browsable(std::path::Path::new(&arg));
-        if is_dir == Some(false) && !archive {
+        // a browsable archive (DirectLook's "TimFolders'ta aç") opens like a folder, here;
+        // a program-archive (an AppImage) runs, and its folder opens here
+        let program = archive_view::runs_as_program(std::path::Path::new(&arg));
+        let archive = archive_view::is_browsable(std::path::Path::new(&arg)) && !program;
+        if is_dir == Some(false) && program {
+            if let Err(e) = rf_linux::shell::run_appimage(std::path::Path::new(&arg)) {
+                log::warn!("run {arg}: {e:#}");
+            }
+            let p = PathBuf::from(&arg);
+            if let Some(dir) = p.parent().filter(|_| p.is_file()) {
+                start = Some(Location::Path(dir.to_path_buf()));
+            }
+        } else if is_dir == Some(false) && !archive {
             // a file goes to its own default app; should that be us, it comes straight back:
             // never ping-pong, it is then shown here (its folder, with the file selected)
             if !rf_linux::default_fm::forwarded_recently(&arg) {

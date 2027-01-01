@@ -154,6 +154,11 @@ impl FolderView {
         let mut v: Vec<Item> = Vec::new();
 
         v.push(Item::action(t!("Open"), icon(L::SquareArrowOutUpRight), act(me, |v, _, cx| v.open_selected(cx))).hint("Enter"));
+        // a program-archive (an AppImage) runs on a double-click; its contents stay one click away here
+        if items.len() == 1 && crate::archive_view::runs_as_program(&items[0]) && split_inside_item(&items[0]).is_none() {
+            let a = items[0].clone();
+            v.push(Item::action(t!("Show contents"), icon(L::FolderOpen), act(me, move |v, _, cx| v.navigate(Location::Path(a.clone()), cx))));
+        }
         if single_dir {
             let (a, b) = (target_dir.clone(), target_dir.clone());
             if mp.open_in_new_tab {

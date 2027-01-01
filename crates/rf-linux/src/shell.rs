@@ -201,6 +201,21 @@ pub fn open_watched(path: &Path) -> anyhow::Result<Option<std::process::Child>> 
     Ok(None)
 }
 
+/// Runs an AppImage: an executable the desktop may not know about, so it is spawned directly
+/// instead of going through the file type's handler. The execute bit is restored first when a
+/// download or an archive stripped it (the usual reason a plain `exec` would fail here).
+pub fn run_appimage(path: &Path) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(m) = std::fs::metadata(path) {
+        let mode = m.permissions().mode();
+        if mode & 0o111 == 0 {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | 0o111))?;
+        }
+    }
+    let mut cmd = crate::sandbox::launch(path);
+    spawn_detached(&mut cmd).map_err(|e| anyhow::anyhow!("AppImage: {e}"))
+}
+
 fn app_to_open(path: &Path) -> Option<&'static crate::xdg_apps::App> {
     if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
         return None;

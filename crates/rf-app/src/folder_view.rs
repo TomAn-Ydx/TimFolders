@@ -5004,7 +5004,10 @@ impl FolderView {
         }
         let browse = !e.is_dir()
             && cx.global::<crate::settings::Settings>().browse_archives
-            && crate::archive_view::is_browsable(&path);
+            && crate::archive_view::is_browsable(&path)
+            // a program-archive (an AppImage) runs on a double-click; its contents come from
+            // the item menu ("Show contents")
+            && !crate::archive_view::runs_as_program(&path);
         if e.is_dir() || browse {
             if cx.global::<crate::settings::Settings>().open_folders_in_new_tab {
                 cx.emit(FolderEvent::OpenInNewTab(Location::Path(path)));
@@ -7361,6 +7364,11 @@ pub(crate) fn open_in_background(path: PathBuf, cx: &mut App) {
 }
 
 fn launch_file(path: PathBuf, cx: &mut App) {
+    // a program-archive (an AppImage) runs, it does not open in an app of its type
+    if crate::archive_view::runs_as_program(&path) {
+        run_appimage(path, cx);
+        return;
+    }
     // the status bar shows "Opening …" while the launcher works: without it the click
     // feels dead, and a failed launch retries for seconds before KIO explains itself
     opening_add(&path, cx);
@@ -7443,6 +7451,40 @@ fn launch_file(path: PathBuf, cx: &mut App) {
                     }
                 });
             }
+        }
+    })
+    .detach();
+}
+
+/// Runs an AppImage: it is a program, so the double-click spawns it (the execute bit is
+/// restored first when a download or an archive stripped it). The chip shows while the spawn
+/// is tried, long enough to be seen; a spawn that fails right away gets the alert box, as a
+/// failed KIO launch does. There is no process watch as in `launch_file`: an AppImage's
+/// process is named after the app inside, not after the file, and the app's own window (or
+/// its own error box) is the proof it came up.
+fn run_appimage(path: PathBuf, cx: &mut App) {
+    opening_add(&path, cx);
+    let click = std::time::Instant::now();
+    let work = cx.background_spawn({
+        let path = path.clone();
+        async move { rf_linux::shell::run_appimage(&path) }
+    });
+    cx.spawn(async move |cx| {
+        let r = work.await;
+        // the chip lives long enough to be seen, as in `launch_file`
+        let min = click + std::time::Duration::from_millis(1500);
+        while let Some(d) = min.checked_duration_since(std::time::Instant::now()) {
+            cx.background_executor().timer(d.min(std::time::Duration::from_millis(50))).await;
+        }
+        cx.update(|cx| opening_remove(&path, cx));
+        if let Err(e) = r {
+            log::warn!("run {path:?}: {e:#}");
+            cx.update(|cx| {
+                if let Some(win) = cx.active_window() {
+                    let title = t!("Couldn't open the file");
+                    crate::ops::alert_box(title.to_string(), format!("{}\n{e:#}", path.display()), win, cx);
+                }
+            });
         }
     })
     .detach();
