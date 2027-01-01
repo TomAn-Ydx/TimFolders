@@ -75,6 +75,11 @@ fi
 mkdir -p dist
 rm -f dist/"$DEB" dist/"$RPM" dist/"$ARCH_PKG" dist/"$FLATPAK" dist/SHA256SUMS dist/SHA256SUMS.sig
 
+# tag locally BEFORE building: version.sh prints the tag's version (0.1.0), but without
+# a tag it falls back to 0.1.0+gitN.gsha and the packages get the wrong names. The tag
+# goes to GitHub in the publish step below; a failed run leaves it local (delete to retry).
+git tag "$TAG" "$HEAD_SHA"
+
 # ------------------------------------------------- 2. .deb and .rpm in a container
 # ubuntu:22.04 (glibc 2.35) with the same packages the CI installs; the cargo and
 # rustup caches live in docker volumes so repeat releases only compile the diff.
@@ -83,6 +88,7 @@ docker run --rm \
   -v "$REPO:$REPO" -w "$REPO" \
   -v timfolders-cargo:/cargo -v timfolders-rustup:/rustup \
   -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup \
+  -e HOST_UID=$(id -u) -e HOST_GID=$(id -g) \
   ubuntu:22.04 bash -euo pipefail -c '
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
@@ -105,6 +111,8 @@ docker run --rm \
     # its own target dir: P620-native and container builds must not chase each other
     CARGO_TARGET_DIR=target/ubuntu2204 cargo build --locked --release -p rf-app --bins
     packaging/linux/build-packages.sh target/ubuntu2204/release
+    # the container runs as root; hand dist/ back to the user who has to sign and upload it
+    chown -R "$HOST_UID:$HOST_GID" dist
   '
 [ -f "dist/$DEB" ] && [ -f "dist/$RPM" ] || { echo "the container build did not produce both packages" >&2; exit 1; }
 
