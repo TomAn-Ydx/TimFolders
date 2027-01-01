@@ -141,7 +141,7 @@ pub fn command_line(terminal: &str, dir: &Path, command: Option<&str>) -> Vec<St
 }
 
 /// Opens `choice` (or the automatic terminal, when empty) in `dir`, running `command` there
-/// when given. Detached: the terminal outlives rfiles.
+/// when given. Detached: the terminal outlives TimFolders.
 pub fn open(choice: &str, dir: &Path, command: Option<&str>) -> anyhow::Result<()> {
     let terminal = resolve(choice).ok_or_else(|| anyhow::anyhow!("No terminal found. Pick one in Settings → Advanced → Terminal."))?;
     let words = command_line(&terminal, dir, command.map(str::trim).filter(|c| !c.is_empty()));

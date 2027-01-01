@@ -106,7 +106,7 @@ fn base_cmd(root: &Path) -> Command {
     c
 }
 
-/// Git for what rfiles runs on its own (status, log, branches, remotes), which happens just by
+/// Git for what TimFolders runs on its own (status, log, branches, remotes), which happens just by
 /// browsing into a folder. A repository's own config can name commands git runs during those:
 /// `core.fsmonitor`, and the clean/smudge/process filters of `.gitattributes`. A downloaded or
 /// extracted folder with a crafted `.git/config` would run them, so the ones set in the
@@ -512,7 +512,7 @@ pub fn checkout(root: &Path, branch: &str, mode: CheckoutMode) -> Result<()> {
                         "push",
                         "--include-untracked",
                         "-m",
-                        "rfiles checkout",
+                        "TimFolders checkout",
                     ],
                     "Couldn't stash the changes",
                 )?;

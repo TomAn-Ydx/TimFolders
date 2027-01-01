@@ -1,7 +1,7 @@
 //! Shortcuts that work in any app, through the desktop portal's GlobalShortcuts interface
 //! (Wayland gives apps no global key grabs). KDE Plasma and GNOME 48+ ask the user once to
 //! confirm the key (and remember it); Hyprland binds it in its config:
-//! `bind = ALT, SPACE, global, io.github.benjaminfenech.rfiles:quick-search`.
+//! `bind = ALT, SPACE, global, io.github.TomAn-Ydx.TimFolders:quick-search`.
 //!
 //! The session lives on its own thread for the app's life; dropping the [`Shortcuts`] handle
 //! closes it (the desktop forgets the binding until the next session, not the key).
@@ -15,11 +15,11 @@ use futures::channel::mpsc;
 /// The quick search window's shortcut.
 pub const QUICK_SEARCH: &str = "quick-search";
 
-/// The app id the portal knows a non-Flatpak rfiles by (a Flatpak's comes from the sandbox).
+/// The app id the portal knows a non-Flatpak TimFolders by (a Flatpak's comes from the sandbox).
 /// Hyprland names its shortcuts `<app id>:<shortcut id>`.
-pub const HOST_APP_ID: &str = "io.github.benjaminfenech.rfiles";
+pub const HOST_APP_ID: &str = "io.github.TomAn-Ydx.TimFolders";
 
-/// Tells the portal who we are, when rfiles isn't a Flatpak. Must come before any other
+/// Tells the portal who we are, when TimFolders isn't a Flatpak. Must come before any other
 /// portal call of the process (the portal ties the id to the connection's first use).
 /// Desktops without the host registry (xdg-desktop-portal before 1.19) keep working without it.
 pub fn register_host_app() {

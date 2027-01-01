@@ -1,4 +1,4 @@
-//! rfiles ↔ DirectLook iletileri (tek örnek borusu üzerinden, satır başına bir ileti).
+//! timfolders ↔ DirectLook iletileri (tek örnek borusu üzerinden, satır başına bir ileti).
 
 use std::path::PathBuf;
 
@@ -25,7 +25,7 @@ const PAIR: char = '\u{1F}';
 pub enum Msg {
     /// Göster (komut satırı `--look`).
     Show(PathBuf, ShowOpts),
-    /// Açıksa kapat, değilse göster (rfiles'ta Boşluk).
+    /// Açıksa kapat, değilse göster (timfolders'ta Boşluk).
     Toggle(PathBuf),
     /// Seçim değişti: açıksa bu dosyaya geç, değilse bir şey yapma.
     Follow(PathBuf),
@@ -88,10 +88,10 @@ impl Msg {
     }
 }
 
-/// DirectLook'tan rfiles'a giden ileti.
+/// DirectLook'tan timfolders'a giden ileti.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToApp {
-    /// Önizleme penceresi kapandı (rfiles "açık" bilgisini bırakır).
+    /// Önizleme penceresi kapandı (timfolders "açık" bilgisini bırakır).
     LookClosed,
     /// Ayarlar → DirectLook sayfasını aç.
     OpenSettings,
@@ -177,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn messages_to_rfiles() {
+    fn messages_to_timfolders() {
         for m in [ToApp::LookClosed, ToApp::OpenSettings] {
             assert_eq!(ToApp::decode(&m.encode()), Some(m));
         }

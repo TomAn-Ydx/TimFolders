@@ -1,6 +1,6 @@
 //! Theme folders: the user's own colours, file and folder icons, interface font and text size.
 //!
-//! A theme is a folder in `<settings folder>/themes/` (`~/.config/rfiles/themes/`); Settings > Appearance > Theme folder picks
+//! A theme is a folder in `<settings folder>/themes/` (`~/.config/timfolders/themes/`); Settings > Appearance > Theme folder picks
 //! one:
 //! * `theme.toml`: optional `font` (a family name) and `text_percent` (75 to 125) at the top level, and colours over the
 //!   built-in palette in a `[dark]` and a `[light]` table (one is enough), each key a colour of the palette (`accent`, `text`,

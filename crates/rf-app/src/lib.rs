@@ -1,11 +1,11 @@
-//! rfiles ve DirectLook'un ortak kodu; iki program da bu kütüphaneyi kullanır.
+//! TimFolders ve DirectLook'un ortak kodu; iki program da bu kütüphaneyi kullanır.
 
-/// TEMP (drag-debug): append one line to /tmp/rfiles-drag.log; removed once the drag
+/// TEMP (drag-debug): append one line to /tmp/timfolders-drag.log; removed once the drag
 /// modifier-key bug is found. The pid tells the two instances apart: both append to the
 /// same file, and without it the lines interleave beyond attribution.
 pub fn dbg_log(msg: &str) {
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/rfiles-drag.log") {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/timfolders-drag.log") {
         let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         let _ = writeln!(f, "[{ms}] [pid {}] {msg}", std::process::id());
     }
@@ -123,11 +123,11 @@ pub(crate) fn install_panic_log() {
     }));
 }
 
-/// Whether rfiles is the default file manager (read off the UI thread at start).
+/// Whether TimFolders is the default file manager (read off the UI thread at start).
 pub static DEFAULT_FM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// This process is the Open/Save dialog service (`--file-chooser-service`).
 pub(crate) static PICKER_SERVICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Opens an rfiles window. `start = None` restores the session (first window) or opens Home.
+/// Opens an TimFolders window. `start = None` restores the session (first window) or opens Home.
 pub fn open_main_window(
     start: Option<Location>,
     ipc: Option<futures::channel::mpsc::UnboundedReceiver<String>>,
@@ -146,12 +146,12 @@ pub fn open_main_window(
         window_background: WindowBackgroundAppearance::MicaBackdrop,
         // An app id no desktop file claims: Plasma and friends show a grouped window's
         // launcher (.desktop) icon instead of the window's own, which would hide the
-        // per-folder picture rfiles sets as it navigates; an unmatched id lets the taskbar
+        // per-folder picture TimFolders sets as it navigates; an unmatched id lets the taskbar
         // wear it. Flatpak keeps its id — the sandbox requires it.
         app_id: if rf_linux::sandbox::flatpak_id().is_some() {
-            crate::sys::app_id("rfiles")
+            crate::sys::app_id("timfolders")
         } else {
-            Some("rfiles-main".into())
+            Some("timfolders-main".into())
         },
         ..TitleBar::window_options()
     };
@@ -217,7 +217,7 @@ fn is_dir_bounded(p: PathBuf, limit: std::time::Duration) -> Option<bool> {
     rx.recv_timeout(limit).ok()
 }
 
-/// rfiles'ın girişi.
+/// TimFolders'ın girişi.
 /// Start-up timing (`RFILES_TRACE_START=1`, logged at info): milliseconds since the process
 /// was created, at the steps before the first window.
 pub(crate) fn start_mark(step: &str) {
@@ -273,7 +273,7 @@ pub fn main() {
     start_mark("logging");
 
     // Linux: D-Bus started us to answer "Show in folder" while we are the default file
-    // manager. No window here: each call starts `rfiles <folder>` (see rf-linux fm_service).
+    // manager. No window here: each call starts `timfolders <folder>` (see rf-linux fm_service).
     if std::env::args().nth(1).as_deref() == Some(rf_linux::default_fm::SERVICE_ARG) {
         match std::env::current_exe() {
             Ok(exe) => {
@@ -287,7 +287,7 @@ pub fn main() {
     }
 
     // D-Bus started us as other apps' Open/Save dialog (see rf-linux file_chooser): no main
-    // window, a picker per call, and its own process (never handed to a running rfiles)
+    // window, a picker per call, and its own process (never handed to a running TimFolders)
     let chooser = std::env::args().nth(1).as_deref() == Some(rf_linux::file_chooser::SERVICE_ARG);
     // `--pick-file` / `--pick-folder` / `--pick-files`: the standalone picker — a script's
     // Open dialog, the paths printed on stdout, exit 0 (1 when cancelled); its own process too
@@ -360,7 +360,7 @@ pub fn main() {
         // bounded: an offline network path must not keep the window from appearing for the
         // whole SMB timeout. Undecided after 2 s = treat as a (slow) folder.
         let is_dir = if remote { Some(true) } else { is_dir_bounded(PathBuf::from(&arg), std::time::Duration::from_secs(2)) };
-        // a browsable archive (DirectLook's "rfiles'ta aç") opens like a folder, here
+        // a browsable archive (DirectLook's "TimFolders'ta aç") opens like a folder, here
         let archive = archive_view::is_browsable(std::path::Path::new(&arg));
         if is_dir == Some(false) && !archive {
             // a file goes to its own default app; should that be us, it comes straight back:

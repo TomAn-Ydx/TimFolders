@@ -10,7 +10,7 @@ pub enum Location {
     Settings,
     /// All files carrying a tag (see `tags::TagStore`).
     Tag(u32),
-    /// The recently used list, newest first: the files and/or folders rfiles saw used last
+    /// The recently used list, newest first: the files and/or folders TimFolders saw used last
     /// (the picker's "Recent", the browser's Overview recent list grown into a full view).
     Recent { files: bool, dirs: bool },
     /// Where the space goes under a folder or drive (the disk usage view).
@@ -37,7 +37,7 @@ impl Location {
                 Some(Location::RecycleBin)
             }
             // (the Settings page, as a saved session names it)
-            "rfiles:settings" => Some(Location::Settings),
+            "timfolders:settings" => Some(Location::Settings),
             _ => None,
         }
     }

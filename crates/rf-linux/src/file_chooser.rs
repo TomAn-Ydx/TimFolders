@@ -1,10 +1,10 @@
-//! rfiles as other apps' Open/Save dialog: a backend for xdg-desktop-portal's FileChooser
+//! TimFolders as other apps' Open/Save dialog: a backend for xdg-desktop-portal's FileChooser
 //! (`org.freedesktop.impl.portal.FileChooser`).
 //!
 //! Apps ask the portal (`org.freedesktop.portal.FileChooser`, or GTK/Qt/Electron/Firefox do it
 //! for them); the portal passes the call to the backend `portals.conf` names for FileChooser.
-//! The packages install `rfiles.portal` (so the portal knows the backend) and a D-Bus service
-//! file that starts `rfiles --file-chooser-service`; [`set_enabled`] names rfiles in the
+//! The packages install `timfolders.portal` (so the portal knows the backend) and a D-Bus service
+//! file that starts `timfolders --file-chooser-service`; [`set_enabled`] names TimFolders in the
 //! user's `portals.conf`.
 //!
 //! [`serve`] answers the calls: each one becomes a [`Request`] for the app's picker window,
@@ -18,12 +18,12 @@ use std::sync::{Arc, Mutex};
 use futures::channel::oneshot;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-/// The backend's bus name, also the `DBusName` in `rfiles.portal`.
-pub const BUS_NAME: &str = "org.freedesktop.impl.portal.desktop.rfiles";
-/// What D-Bus starts rfiles with for it.
+/// The backend's bus name, also the `DBusName` in `timfolders.portal`.
+pub const BUS_NAME: &str = "org.freedesktop.impl.portal.desktop.timfolders";
+/// What D-Bus starts TimFolders with for it.
 pub const SERVICE_ARG: &str = "--file-chooser-service";
 /// The portal's name for the backend: the `.portal` file's name.
-pub const PORTAL: &str = "rfiles";
+pub const PORTAL: &str = "timfolders";
 const IFACE: &str = "org.freedesktop.impl.portal.FileChooser";
 const OBJECT: &str = "/org/freedesktop/portal/desktop";
 
@@ -78,7 +78,7 @@ impl Filter {
     }
 }
 
-/// An app's extra option in the dialog (`choices`). rfiles shows none and answers each with
+/// An app's extra option in the dialog (`choices`). TimFolders shows none and answers each with
 /// its default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
@@ -308,7 +308,7 @@ impl Chooser {
 }
 
 /// Takes the backend's bus name and answers calls with `handler`, on a thread of its own.
-/// Fails when another rfiles already serves it.
+/// Fails when another TimFolders already serves it.
 pub fn serve(handler: Handler) -> anyhow::Result<()> {
     let (tx, rx) = std::sync::mpsc::channel::<anyhow::Result<()>>();
     std::thread::Builder::new().name("rf-file-chooser".into()).spawn(move || {
@@ -333,16 +333,16 @@ pub fn serve(handler: Handler) -> anyhow::Result<()> {
     rx.recv().unwrap_or_else(|_| Err(anyhow::anyhow!("the D-Bus thread ended")))
 }
 
-// --- choosing rfiles in portals.conf ----------------------------------------------------------
+// --- choosing TimFolders in portals.conf ----------------------------------------------------------
 
-/// Where the portal finds backends (`rfiles.portal` is installed by the packages).
+/// Where the portal finds backends (`timfolders.portal` is installed by the packages).
 fn portal_dirs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::env::var_os("XDG_DESKTOP_PORTAL_DIR").map(PathBuf::from).into_iter().collect();
     v.extend(["/usr/share/xdg-desktop-portal/portals", "/usr/local/share/xdg-desktop-portal/portals"].map(PathBuf::from));
     v
 }
 
-/// Whether the portal can use rfiles at all: `rfiles.portal` is installed (the deb, rpm and
+/// Whether the portal can use TimFolders at all: `timfolders.portal` is installed (the deb, rpm and
 /// Arch packages; not the Flatpak, which can't add portal backends).
 pub fn installed() -> bool {
     portal_dirs().iter().any(|d| d.join(format!("{PORTAL}.portal")).is_file())
@@ -364,8 +364,8 @@ fn config_file() -> Option<PathBuf> {
 
 const KEY: &str = "org.freedesktop.impl.portal.FileChooser";
 
-/// Whether `portals.conf` text names rfiles for FileChooser.
-fn names_rfiles(text: &str) -> bool {
+/// Whether `portals.conf` text names TimFolders for FileChooser.
+fn names_timfolders(text: &str) -> bool {
     let mut preferred = false;
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -380,7 +380,7 @@ fn names_rfiles(text: &str) -> bool {
     false
 }
 
-/// `text` with the FileChooser line set to rfiles (`on`) or removed. The rest stays as it was.
+/// `text` with the FileChooser line set to TimFolders (`on`) or removed. The rest stays as it was.
 fn edit_config(text: &str, on: bool) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut in_preferred = false;
@@ -437,12 +437,12 @@ fn edit_config(text: &str, on: bool) -> String {
     s
 }
 
-/// Whether rfiles is the Open/Save dialog now.
+/// Whether TimFolders is the Open/Save dialog now.
 pub fn enabled() -> bool {
-    config_file().and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|t| names_rfiles(&t))
+    config_file().and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|t| names_timfolders(&t))
 }
 
-/// Makes rfiles the Open/Save dialog (or gives the dialog back), then restarts the portal so
+/// Makes TimFolders the Open/Save dialog (or gives the dialog back), then restarts the portal so
 /// apps get it from their next dialog on.
 pub fn set_enabled(on: bool) -> anyhow::Result<()> {
     let f = config_file().ok_or_else(|| anyhow::anyhow!("no config folder"))?;
@@ -543,18 +543,18 @@ mod tests {
     fn portals_conf_edits() {
         let hypr = "[preferred]\ndefault=hyprland;gtk\n";
         let on = edit_config(hypr, true);
-        assert_eq!(on, "[preferred]\ndefault=hyprland;gtk\norg.freedesktop.impl.portal.FileChooser=rfiles\n");
-        assert!(names_rfiles(&on));
+        assert_eq!(on, "[preferred]\ndefault=hyprland;gtk\norg.freedesktop.impl.portal.FileChooser=timfolders\n");
+        assert!(names_timfolders(&on));
         assert_eq!(edit_config(&on, false), hypr);
         // replaced, not added twice
         let kde = "[preferred]\ndefault=kde\norg.freedesktop.impl.portal.FileChooser=kde\n\n[other]\nx=1\n";
         let on = edit_config(kde, true);
         assert_eq!(on.matches("FileChooser").count(), 1);
-        assert!(names_rfiles(&on) && on.contains("[other]\nx=1"));
+        assert!(names_timfolders(&on) && on.contains("[other]\nx=1"));
         // no file yet
         let on = edit_config("", true);
-        assert_eq!(on, "[preferred]\ndefault=*\norg.freedesktop.impl.portal.FileChooser=rfiles\n");
-        assert!(!names_rfiles("[preferred]\norg.freedesktop.impl.portal.FileChooser=gtk;rfiles\n"));
+        assert_eq!(on, "[preferred]\ndefault=*\norg.freedesktop.impl.portal.FileChooser=timfolders\n");
+        assert!(!names_timfolders("[preferred]\norg.freedesktop.impl.portal.FileChooser=gtk;timfolders\n"));
     }
 
     #[test]

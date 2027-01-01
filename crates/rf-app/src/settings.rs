@@ -1,4 +1,4 @@
-//! Persistent user settings (%APPDATA%\rfiles\settings.toml) as a GPUI global.
+//! Persistent user settings (%APPDATA%\timfolders\settings.toml) as a GPUI global.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -53,18 +53,18 @@ pub enum TerminalLayout {
     Terminal,
 }
 
-/// What a second launch of rfiles does while an instance is already running
+/// What a second launch of TimFolders does while an instance is already running
 /// (Settings → General → "Instance behavior").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum InstanceMode {
     /// The second launch hands its location to the running instance as a new tab —
-    /// one rfiles at a time.
+    /// one TimFolders at a time.
     #[default]
     Single,
     /// The second launch opens its location in a new window of the running instance.
     Window,
-    /// The second launch starts its own rfiles process with its own window.
+    /// The second launch starts its own TimFolders process with its own window.
     Multi,
 }
 
@@ -645,10 +645,10 @@ pub struct CloudFolder {
     pub mount_point: std::path::PathBuf,
     /// Show it in the sidebar.
     pub enabled: bool,
-    /// Mount it in the background when rfiles starts.
+    /// Mount it in the background when TimFolders starts.
     pub auto_mount: bool,
     /// Mount it at system start through a systemd user service (`crate::cloud`'s
-    /// `apply_auto_system`), so the mount is up at login whether rfiles runs or not.
+    /// `apply_auto_system`), so the mount is up at login whether TimFolders runs or not.
     /// The edit dialog's "Auto mount" group keeps this and `auto_mount` exclusive.
     #[serde(default)]
     pub auto_system: bool,
@@ -771,12 +771,12 @@ pub struct Settings {
     pub hidden_network: Vec<String>,
     /// Folder aliases: `@name` in the address box (Files' folder aliases).
     pub folder_aliases: std::collections::BTreeMap<String, PathBuf>,
-    /// Closing the last window keeps rfiles in the notification area (Files' "leave app
+    /// Closing the last window keeps TimFolders in the notification area (Files' "leave app
     /// running in the background"): the next window opens instantly.
     pub run_in_background: bool,
     /// What a second launch does while an instance is running (Settings → General →
     /// "Instance behavior"): a tab in the running window, a new window of it, or its
-    /// own rfiles process.
+    /// own TimFolders process.
     pub instance_mode: InstanceMode,
     /// The pre-0.17.18 "Allow multiple instances" switch, kept only to carry its value
     /// over to `instance_mode` on load; never written back.
@@ -784,7 +784,7 @@ pub struct Settings {
     pub multi_instance: Option<bool>,
     /// Status bar: how long the folder took to list (developer info).
     pub show_perf_info: bool,
-    /// A notification when a long operation finishes while rfiles is not in front.
+    /// A notification when a long operation finishes while TimFolders is not in front.
     pub notify_long_ops: bool,
     /// A sound when a copy, move or other long operation ends (off; "like in TeraCopy"): the desktop's own event sounds.
     pub sound_long_ops: bool,
@@ -806,7 +806,7 @@ pub struct Settings {
     /// sizes, or measured by hand).
     pub tile_size_line: bool,
     /// Custom shortcuts: keystroke → action, e.g. `"ctrl-k" = "NewFolder"` (names as in the
-    /// command palette's actions; `rfiles::` prefix optional). Applied at startup.
+    /// command palette's actions; `timfolders::` prefix optional). Applied at startup.
     pub keybindings: std::collections::BTreeMap<String, String>,
     /// Last window placement: [x, y, width, height, maximized (0/1)].
     pub window: Option<[f32; 5]>,
@@ -933,13 +933,13 @@ pub struct Settings {
     pub address_shows_url: bool,
     pub show_thumbnails: bool,
     /// Tabs, the window and the taskbar draw the desktop's own icons (the pictures the file list
-    /// uses); off: rfiles' bundled symbols, tinted with the accent.
+    /// uses); off: TimFolders' bundled symbols, tinted with the accent.
     pub desktop_icons: bool,
     /// The same for the left bar: a pin, a drive or the trash drawn with the desktop's picture.
-    /// Tags keep rfiles' own symbol, since theirs is coloured by the tag.
+    /// Tags keep TimFolders' own symbol, since theirs is coloured by the tag.
     pub sidebar_desktop_icons: bool,
     /// The same for the Overview (Home) page: its pins and the recent files carry the
-    /// desktop's pictures instead of rfiles' symbols.
+    /// desktop's pictures instead of TimFolders' symbols.
     pub overview_desktop_icons: bool,
     pub show_checkboxes: bool,
     pub single_click: ClickPref,
@@ -1021,7 +1021,7 @@ pub struct Settings {
     pub terminal: String,
 
     // ---- DirectLook (Hızlı Bakış, ayrı program): ayarları kendi dosyasında (`look::config`)
-    /// DirectLook kullanılsın mı (kapalıyken rfiles onu başlatmaz, Boşluk bir şey yapmaz).
+    /// DirectLook kullanılsın mı (kapalıyken TimFolders onu başlatmaz, Boşluk bir şey yapmaz).
     pub directlook_enabled: bool,
 
     // ---- Quick search (quick_search.rs)
@@ -1936,13 +1936,13 @@ mod tests {
     }
 }
 
-/// Where data that can be rebuilt lives (remembered folder sizes): `%LOCALAPPDATA%\rfiles`,
+/// Where data that can be rebuilt lives (remembered folder sizes): `%LOCALAPPDATA%\timfolders`,
 /// or `RFILES_CONFIG_DIR` when set, so test copies keep their data apart.
 pub fn local_data_dir() -> Option<std::path::PathBuf> {
     if let Some(d) = std::env::var_os("RFILES_CONFIG_DIR").filter(|d| !d.is_empty()) {
         return Some(std::path::PathBuf::from(d));
     }
-    dirs::data_local_dir().map(|d| d.join("rfiles"))
+    dirs::data_local_dir().map(|d| d.join("timfolders"))
 }
 
 /// The windows' text size, percent of the usual (`Settings::text_percent`, or the theme folder's).
@@ -1971,7 +1971,7 @@ pub fn app_dir() -> Option<std::path::PathBuf> {
     if let Some(d) = std::env::var_os("RFILES_CONFIG_DIR").filter(|d| !d.is_empty()) {
         return Some(std::path::PathBuf::from(d));
     }
-    dirs::config_dir().map(|d| d.join("rfiles"))
+    dirs::config_dir().map(|d| d.join("timfolders"))
 }
 
 #[cfg(test)]
@@ -2098,7 +2098,7 @@ yeni_alan = 3").unwrap();
 /// so it never competes with opening the window.
 fn sync_name_index(on: bool, excluded: &[String]) {
     use std::sync::atomic::{AtomicU8, Ordering};
-    // DirectLook reads these settings too: the index is rfiles' (a second indexer would walk
+    // DirectLook reads these settings too: the index is TimFolders' (a second indexer would walk
     // every drive again and write the same index files)
     if crate::background::DIRECTLOOK_PROCESS.load(Ordering::Relaxed) {
         return;
@@ -2138,8 +2138,8 @@ fn sync_name_index(on: bool, excluded: &[String]) {
         // a copy with its own settings folder (tests, portable) keeps its index there too
         let dir = match std::env::var_os("RFILES_CONFIG_DIR").filter(|d| !d.is_empty()) {
             Some(cfg) => std::path::PathBuf::from(cfg).join("index"),
-            // Linux: the cache folder (`~/.cache/rfiles/index`, never indexed itself)
-            None => dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("rfiles").join("index"),
+            // Linux: the cache folder (`~/.cache/timfolders/index`, never indexed itself)
+            None => dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("timfolders").join("index"),
         };
         // RFILES_INDEX_ROOTS="E:\;F:\" picks the roots (testing; Linux: "/data;/home/me")
         let roots = match std::env::var("RFILES_INDEX_ROOTS") {

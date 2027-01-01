@@ -151,7 +151,7 @@ pub fn payload(
     let icon = DRAG.lock().as_ref().and_then(|cur| cur.icon.clone());
     // The actions the desktop is offered when the drag starts: copy and move, the two the
     // protocol can express, kept unchanged for the whole gesture. Which action a drop into
-    // another app performs stays the target's call; drops into rfiles follow the settings
+    // another app performs stays the target's call; drops into TimFolders follow the settings
     // and keys (see `action`), and the ghost's badge says which one a drop would be.
     let actions = DragActions::new(DragActions::COPY | DragActions::MOVE);
     Some(ExternalDragPayload::Files {

@@ -1,4 +1,4 @@
-//! rf-linux: rfiles' platform layer (files, drives, trash, icons, thumbnails, the desktop).
+//! rf-linux: TimFolders' platform layer (files, drives, trash, icons, thumbnails, the desktop).
 //! It began as a copy of upstream's Windows layer (rf-win) with the same modules and
 //! functions; the Windows-only ones are being removed (see docs/LINUX_PORT.md).
 //!

@@ -1,26 +1,26 @@
 //! "Set as default file manager" on Linux, for this user only: folders opened from other apps
 //! (`xdg-open`, desktop shortcuts) and "Show in folder" in browsers and other apps land in
-//! rfiles. Three files:
+//! timfolders. Three files:
 //!
-//! * `rfiles.desktop` in `$XDG_DATA_HOME/applications` (also lists us in "Open with");
-//! * `inode/directory=rfiles.desktop` in `$XDG_CONFIG_HOME/mimeapps.list` (and in a
+//! * `timfolders.desktop` in `$XDG_DATA_HOME/applications` (also lists us in "Open with");
+//! * `inode/directory=timfolders.desktop` in `$XDG_CONFIG_HOME/mimeapps.list` (and in a
 //!   desktop-specific `<desktop>-mimeapps.list` that already sets folders, since that one wins).
 //!   The default it replaces is kept under `[X-rustyfiles]` and put back by [`disable`];
 //! * a D-Bus activation file for `org.freedesktop.FileManager1`, so "Show in folder" starts
-//!   `rfiles --file-manager-service` (see `fm_service`) when nothing serves it.
+//!   `timfolders --file-manager-service` (see `fm_service`) when nothing serves it.
 //!
 //! `classes_root` is Windows' registry root ([`CLASSES`]: the user's real folders); tests pass a
 //! scratch folder instead (with `config/` and `data/` under it).
 use std::path::{Path, PathBuf};
 
 pub const CLASSES: &str = r"Software\Classes";
-/// Archive types rfiles browses (Windows offers them in Default apps; unused on Linux).
+/// Archive types timfolders browses (Windows offers them in Default apps; unused on Linux).
 pub const ARCHIVE_EXTS: [&str; 9] = [".zip", ".7z", ".rar", ".tar", ".tgz", ".txz", ".tzst", ".tbz2", ".tbz"];
 /// Name under Windows' RegisteredApplications.
-pub const APP_NAME: &str = "rfiles";
+pub const APP_NAME: &str = "timfolders";
 /// Our desktop entry's id.
-pub const DESKTOP_ID: &str = "rfiles.desktop";
-/// The D-Bus service rfiles answers as default file manager.
+pub const DESKTOP_ID: &str = "timfolders.desktop";
+/// The D-Bus service timfolders answers as default file manager.
 pub const SERVICE: &str = "org.freedesktop.FileManager1";
 /// The argument D-Bus activation starts us with (no window: see `fm_service`).
 pub const SERVICE_ARG: &str = "--file-manager-service";
@@ -164,24 +164,24 @@ fn desktop_entry(exe: &str) -> String {
     // inside Flatpak the icon is exported under the app id
     let icon = match crate::sandbox::flatpak_id() {
         Some(id) => id,
-        None if icon_installed() => "rfiles",
+        None if icon_installed() => "timfolders",
         None => "system-file-manager",
     };
     format!(
-        "[Desktop Entry]\nType=Application\nName=rfiles\nGenericName=File Manager\nComment=Browse files and folders\n\
+        "[Desktop Entry]\nType=Application\nName=TimFolders\nGenericName=File Manager\nComment=Browse files and folders\n\
          Exec={exe} %U\nIcon={icon}\nTerminal=false\nCategories=System;FileTools;FileManager;\n\
-         MimeType=inode/directory;\nStartupWMClass=rfiles\n"
+         MimeType=inode/directory;\nStartupWMClass=timfolders\n"
     )
 }
 
-/// Whether the package installed rfiles' own icon (`hicolor/…/apps/rfiles.*`): this
+/// Whether the package installed TimFolders' own icon (`hicolor/…/apps/timfolders.*`): this
 /// entry replaces the package's (same name), so it should look the same.
 fn icon_installed() -> bool {
     // (set but empty is the same as not set, as the XDG spec says)
     let dirs = std::env::var("XDG_DATA_DIRS").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     dirs.split(':').filter(|d| !d.is_empty()).any(|d| {
         let hicolor = Path::new(d).join("icons/hicolor");
-        hicolor.join("scalable/apps/rfiles.svg").exists() || hicolor.join("256x256/apps/rfiles.png").exists()
+        hicolor.join("scalable/apps/timfolders.svg").exists() || hicolor.join("256x256/apps/timfolders.png").exists()
     })
 }
 
@@ -247,7 +247,7 @@ pub fn disable(classes_root: &str) -> anyhow::Result<()> {
     if classes_root == CLASSES {
         reload_bus();
     }
-    // the desktop entry stays: it lists rfiles in "Open with" for folders
+    // the desktop entry stays: it lists timfolders in "Open with" for folders
     Ok(())
 }
 
@@ -282,7 +282,7 @@ fn set_default_app_in(pl: &Places, mime: &str, id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Whether folders open in rfiles: the first of the user's mimeapps.list files that names a
+/// Whether folders open in timfolders: the first of the user's mimeapps.list files that names a
 /// folder app names ours.
 pub fn is_enabled(classes_root: &str) -> bool {
     let Some(pl) = places(classes_root) else { return false };
@@ -329,10 +329,10 @@ pub fn heal(current: &str, classes_root: &str) -> bool {
     }
 }
 
-/// rfiles was called rustyfiles before (desktop entry `old_id`, `rustyfiles.desktop`). When
+/// timfolders was called rustyfiles before (desktop entry `old_id`, `rustyfiles.desktop`). When
 /// that entry's program is gone (the old package was removed) it is taken over for `exe`: if
 /// it was the default file manager, ours is now (the file manager it replaced stays
-/// remembered, for [`disable`]); either way the old entry goes, and ours lists rfiles in
+/// remembered, for [`disable`]); either way the old entry goes, and ours lists timfolders in
 /// "Open with". An entry whose program still exists is left alone, so a source build next to
 /// an installed copy changes nothing. True when it changed anything.
 pub fn adopt_renamed(old_id: &str, exe: &str, classes_root: &str) -> bool {
@@ -464,10 +464,10 @@ mod tests {
         assert_eq!(without_default(&on, FOLDER, DESKTOP_ID), DOLPHIN);
         // no previous default: ours is just removed
         let fresh = with_default("", FOLDER, DESKTOP_ID);
-        assert_eq!(fresh, "[Default Applications]\ninode/directory=rfiles.desktop;\n");
+        assert_eq!(fresh, "[Default Applications]\ninode/directory=timfolders.desktop;\n");
         assert_eq!(default_in(&without_default(&fresh, FOLDER, DESKTOP_ID), FOLDER), None);
         // someone else became the default since: disabling leaves them be
-        let changed = on.replace("inode/directory=rfiles.desktop;", "inode/directory=nautilus.desktop;");
+        let changed = on.replace("inode/directory=timfolders.desktop;", "inode/directory=nautilus.desktop;");
         assert_eq!(default_in(&without_default(&changed, FOLDER, DESKTOP_ID), FOLDER).as_deref(), Some("nautilus.desktop"));
     }
 
@@ -478,13 +478,13 @@ mod tests {
         std::fs::create_dir_all(base.join("config")).unwrap();
         std::fs::write(base.join("config/mimeapps.list"), DOLPHIN).unwrap();
         assert!(!is_enabled(&root));
-        enable("/opt/rusty files/rfiles", &root).unwrap();
+        enable("/opt/rusty files/timfolders", &root).unwrap();
         assert!(is_enabled(&root));
-        assert_eq!(registered_exe(&root), Some(PathBuf::from("/opt/rusty files/rfiles")));
-        let desktop = std::fs::read_to_string(base.join("data/applications/rfiles.desktop")).unwrap();
-        assert!(desktop.contains("Exec=\"/opt/rusty files/rfiles\" %U\n"), "{desktop}");
+        assert_eq!(registered_exe(&root), Some(PathBuf::from("/opt/rusty files/timfolders")));
+        let desktop = std::fs::read_to_string(base.join("data/applications/timfolders.desktop")).unwrap();
+        assert!(desktop.contains("Exec=\"/opt/rusty files/timfolders\" %U\n"), "{desktop}");
         let service = std::fs::read_to_string(base.join("data/dbus-1/services/org.freedesktop.FileManager1.service")).unwrap();
-        assert!(service.contains("Exec=\"/opt/rusty files/rfiles\" --file-manager-service\n"), "{service}");
+        assert!(service.contains("Exec=\"/opt/rusty files/timfolders\" --file-manager-service\n"), "{service}");
         // the exe moved: heal points the entry at the new one
         let me = std::env::current_exe().unwrap().to_string_lossy().into_owned();
         assert!(heal(&me, &root));
@@ -500,16 +500,16 @@ mod tests {
         )
         .unwrap();
         std::fs::write(base.join("data/applications/rustyfiles.desktop"), "[Desktop Entry]\nExec=/nonexistent/rustyfiles/rustyfiles %U\n").unwrap();
-        assert!(adopt_renamed("rustyfiles.desktop", "/usr/lib/rfiles/rfiles", &root));
+        assert!(adopt_renamed("rustyfiles.desktop", "/usr/lib/timfolders/timfolders", &root));
         assert!(is_enabled(&root));
-        assert_eq!(registered_exe(&root), Some(PathBuf::from("/usr/lib/rfiles/rfiles")));
+        assert_eq!(registered_exe(&root), Some(PathBuf::from("/usr/lib/timfolders/timfolders")));
         assert!(!base.join("data/applications/rustyfiles.desktop").exists());
-        assert!(!adopt_renamed("rustyfiles.desktop", "/usr/lib/rfiles/rfiles", &root), "once");
+        assert!(!adopt_renamed("rustyfiles.desktop", "/usr/lib/timfolders/timfolders", &root), "once");
         disable(&root).unwrap();
         assert!(std::fs::read_to_string(base.join("config/mimeapps.list")).unwrap().contains("inode/directory=org.kde.dolphin.desktop"), "Dolphin comes back");
         // an old entry whose program still exists is left alone
         std::fs::write(base.join("data/applications/rustyfiles.desktop"), "[Desktop Entry]\nExec=/bin/sh %U\n").unwrap();
-        assert!(!adopt_renamed("rustyfiles.desktop", "/usr/lib/rfiles/rfiles", &root));
+        assert!(!adopt_renamed("rustyfiles.desktop", "/usr/lib/timfolders/timfolders", &root));
         assert!(!base.join("data/dbus-1/services/org.freedesktop.FileManager1.service").exists());
         let _ = std::fs::remove_dir_all(&base);
     }

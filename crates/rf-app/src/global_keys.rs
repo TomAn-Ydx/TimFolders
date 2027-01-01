@@ -33,7 +33,7 @@ fn apply(cx: &mut App) {
         return;
     }
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<String>();
-    let desc = crate::t!("Open rfiles quick search").to_string();
+    let desc = crate::t!("Open TimFolders quick search").to_string();
     *keys = Some(Shortcuts::start(vec![(QUICK_SEARCH, desc, "ALT+space")], move |id| {
         let _ = tx.unbounded_send(id.to_string());
     }));

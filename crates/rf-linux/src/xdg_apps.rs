@@ -7,7 +7,7 @@
 //!   desktop-specific ones, then system ones);
 //! * a type's parents count too (`text/rust` is a `text/plain`, so text editors are offered).
 //!
-//! Read once per run: an app installed while rfiles runs shows up after a restart.
+//! Read once per run: an app installed while TimFolders runs shows up after a restart.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -189,7 +189,7 @@ fn mimeapps_files() -> Vec<PathBuf> {
 }
 
 /// The associations, read again whenever a mimeapps.list file changes (a default set in
-/// rfiles, the desktop's settings or another app shows at once, not after a restart).
+/// TimFolders, the desktop's settings or another app shows at once, not after a restart).
 fn assoc() -> Arc<Assoc> {
     static A: Mutex<Option<(Vec<Option<std::time::SystemTime>>, Arc<Assoc>)>> = Mutex::new(None);
     let files = mimeapps_files();

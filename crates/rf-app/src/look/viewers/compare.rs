@@ -484,7 +484,7 @@ fn bar(p: &Palette) -> Div {
 impl CompareView {
     fn render_text(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let State::Text(t) = &self.state else { return div().into_any_element() };
-        // DirectLook's settings are a global of its own process; rfiles' preview pane read them when it made the view (issue 1915)
+        // DirectLook's settings are a global of its own process; TimFolders' preview pane read them when it made the view (issue 1915)
         let Some(s) = self.settings.as_ref().or_else(|| cx.try_global::<LookSettings>()) else { return div().into_any_element() };
         let font_size = s.look_text_font_size.clamp(6.0, 72.0);
         let font: SharedString = if s.look_text_font.trim().is_empty() { crate::sys::mono_font().into() } else { s.look_text_font.clone().into() };

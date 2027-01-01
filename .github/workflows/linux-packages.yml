@@ -66,18 +66,18 @@ jobs:
             retry() { for i in 1 2 3; do "$@" && return 0; echo "attempt $i of 3 failed: $*"; [ $i = 3 ] || sleep 15; done; return 1; }
             retry apt-get update -qq
             retry apt-get install -y -qq /dist/*.deb >/dev/null
-            if ldd /usr/lib/rfiles/rfiles /usr/lib/rfiles/directlook | grep "not found"; then exit 1; fi
-            test -L /usr/bin/rfiles && test -f /usr/share/applications/rfiles.desktop'
+            if ldd /usr/lib/timfolders/timfolders /usr/lib/timfolders/directlook | grep "not found"; then exit 1; fi
+            test -L /usr/bin/timfolders && test -f /usr/share/applications/timfolders.desktop'
       - name: Install the .rpm on Fedora
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest bash -euc '
             retry() { for i in 1 2 3; do "$@" && return 0; echo "attempt $i of 3 failed: $*"; [ $i = 3 ] || sleep 15; done; return 1; }
             retry dnf install -y -q --setopt=retries=5 /dist/*.rpm
-            if ldd /usr/lib/rfiles/rfiles /usr/lib/rfiles/directlook | grep "not found"; then exit 1; fi
-            test -L /usr/bin/rfiles && test -f /usr/share/applications/rfiles.desktop'
+            if ldd /usr/lib/timfolders/timfolders /usr/lib/timfolders/directlook | grep "not found"; then exit 1; fi
+            test -L /usr/bin/timfolders && test -f /usr/share/applications/timfolders.desktop'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rfiles-${{ matrix.nfpm_arch }}
+          name: timfolders-${{ matrix.nfpm_arch }}
           path: dist/*
 
   arch:
@@ -105,13 +105,13 @@ jobs:
             makepkg -s --noconfirm
       - name: Install and check
         run: |
-          pacman -U --noconfirm packaging/arch/rfiles-git-[0-9]*.pkg.tar.zst
-          if ldd /usr/lib/rfiles/rfiles /usr/lib/rfiles/directlook | grep "not found"; then exit 1; fi
-          test -L /usr/bin/rfiles && test -f /usr/share/applications/rfiles.desktop
-          mkdir dist && cp packaging/arch/rfiles-git-[0-9]*.pkg.tar.zst dist/
+          pacman -U --noconfirm packaging/arch/timfolders-git-[0-9]*.pkg.tar.zst
+          if ldd /usr/lib/timfolders/timfolders /usr/lib/timfolders/directlook | grep "not found"; then exit 1; fi
+          test -L /usr/bin/timfolders && test -f /usr/share/applications/timfolders.desktop
+          mkdir dist && cp packaging/arch/timfolders-git-[0-9]*.pkg.tar.zst dist/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rfiles-arch-x86_64
+          name: timfolders-arch-x86_64
           path: dist/*
 
   flatpak:
@@ -142,13 +142,13 @@ jobs:
           retry() { for i in 1 2 3; do "$@" && return 0; echo "attempt $i of 3 failed: $*"; [ $i = 3 ] || sleep 15; done; return 1; }
           retry flatpak install -y --noninteractive flathub org.freedesktop.Sdk.Extension.rust-stable//26.08
           flatpak-builder --disable-rofiles-fuse --force-clean \
-            --repo=repo build-flatpak packaging/flatpak/io.github.benjaminfenech.rfiles.yml
+            --repo=repo build-flatpak packaging/flatpak/io.github.TomAn-Ydx.TimFolders.yml
           mkdir dist
           # installing the bundle fetches the runtime from Flathub
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-            repo "dist/rfiles-$version.${{ matrix.arch }}.flatpak" io.github.benjaminfenech.rfiles
+            repo "dist/timfolders-$version.${{ matrix.arch }}.flatpak" io.github.TomAn-Ydx.TimFolders
           ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rfiles-flatpak-${{ matrix.arch }}
+          name: timfolders-flatpak-${{ matrix.arch }}
           path: dist/*

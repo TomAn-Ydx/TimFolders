@@ -2,11 +2,11 @@
 //! OneDrive, SFTP, … — mounted as ordinary folders by the system's rclone. This module
 //! keeps rclone's live state (installed? which version? what is mounted?) and the actions
 //! the settings page and the sidebar rows offer: mount, unmount, install rclone — and a
-//! mount started outside rfiles is taken over on its own, no asking. The "Add cloud
+//! mount started outside TimFolders is taken over on its own, no asking. The "Add cloud
 //! folder" window — the whole connection, account and folder, in one window — lives in
 //! [`crate::cloud_add`].
 //!
-//! No daemon of ours: mounts are rclone's own `--daemon` mode, so they outlive rfiles,
+//! No daemon of ours: mounts are rclone's own `--daemon` mode, so they outlive TimFolders,
 //! and they are found by reading /proc/mounts — which also sees mounts started elsewhere.
 //! The settings page's markup lives in `cloud_page.rs` (a child of Settings), the sidebar
 //! section in `cloud_sidebar.rs` (a child of the workspace).
@@ -28,7 +28,7 @@ use crate::t;
 pub struct Status {
     /// The first `rclone version` check has come back.
     pub checked: bool,
-    /// The rclone to run — one rfiles installed under `~/.local/bin` beats the one on
+    /// The rclone to run — one TimFolders installed under `~/.local/bin` beats the one on
     /// `PATH`; `None` → rclone isn't installed anywhere.
     pub bin: Option<PathBuf>,
     /// The version that rclone reports ("1.76.1").
@@ -82,7 +82,7 @@ pub fn refresh(cx: &mut App) {
 
 /// What the first window's appearance kicks off, once: the first check, the auto-mount
 /// pass, and the quiet 3-second look at the mount table (mounts and unmounts done outside
-/// rfiles then follow within a tick, like drives do).
+/// TimFolders then follow within a tick, like drives do).
 pub fn init(cx: &mut App) {
     static STARTED: AtomicBool = AtomicBool::new(false);
     if STARTED.swap(true, Ordering::Relaxed) {
@@ -137,7 +137,7 @@ pub fn folder_at_mount_point(cx: &App, path: &Path) -> Option<CloudFolder> {
 
 /// The service a cloud folder's own tab wears: the brand of its baked-in official logo
 /// and the service's own name ("Google Drive"), for a folder whose name matches one of
-/// the services rfiles draws a logo for. `None` for any other path — an ordinary folder's
+/// the services TimFolders draws a logo for. `None` for any other path — an ordinary folder's
 /// tab keeps its own name and picture.
 pub fn tab_service(cx: &App, path: &Path) -> Option<(&'static str, &'static str)> {
     let brand = crate::places::cloud_brand(&folder_at_mount_point(cx, path)?.name)?;
@@ -234,7 +234,7 @@ pub fn unmount(name: &str, cx: &mut App) {
     .detach();
 }
 
-/// Mounts every enabled folder ticked "Mount when rfiles starts" that isn't mounted
+/// Mounts every enabled folder ticked "Mount when TimFolders starts" that isn't mounted
 /// already — once per session, after the mount table was read (so a folder someone
 /// mounted by hand at login isn't mounted a second time).
 fn mount_at_startup(cx: &mut App) {
@@ -304,7 +304,7 @@ fn systemd_unit(name: &str) -> String {
         h ^= b as u32;
         h = h.wrapping_mul(16777619);
     }
-    format!("rfiles-cloud-{slug}-{:08x}.service", h)
+    format!("timfolders-cloud-{slug}-{:08x}.service", h)
 }
 
 /// Where the user's systemd units live: `~/.config/systemd/user`.
@@ -335,7 +335,7 @@ fn unit_contents(f: &CloudFolder) -> String {
         cmd.push_str(&format!(" {}", q(&a)));
     }
     format!(
-        "[Unit]\nDescription=Cloud folder mount: {desc} (rfiles)\nAfter=network-online.target\n\n\
+        "[Unit]\nDescription=Cloud folder mount: {desc} (TimFolders)\nAfter=network-online.target\n\n\
          [Service]\nType=simple\nEnvironment=PATH=/usr/local/bin:/usr/bin:/bin:{home}/.local/bin\n\
          ExecStartPre=/bin/mkdir -p {mp}\nExecStart={cmd}\nExecStop={um} -u {mp}\nRestart=on-failure\n\n\
          [Install]\nWantedBy=default.target\n",
@@ -501,9 +501,9 @@ pub fn install_package_dialog(window: &mut Window, cx: &mut App) {
 // ---------------------------------------------------------------- adopt
 
 /// Takes over every rclone mount no cloud folder entry owns yet — one started outside
-/// rfiles, by hand or by another tool: a folder is made for it, pointing at the running
+/// TimFolders, by hand or by another tool: a folder is made for it, pointing at the running
 /// mount, and nothing is remounted or asked. The mount was the user's own doing, so
-/// rfiles simply lists it from here on; the name defaults to the remote's, kept unique
+/// TimFolders simply lists it from here on; the name defaults to the remote's, kept unique
 /// the way every folder's is.
 fn adopt_new_mounts(cx: &mut App) {
     let mounts = cx.global::<Status>().mounts.clone();
@@ -551,9 +551,9 @@ pub fn confirm_remove(name: &str, window: &mut Window, cx: &mut App) {
     let Some(f) = folder(cx, name) else { return };
     let mounted = path_mounted(cx, &f.mount_point);
     let msg = if mounted {
-        t!("{name} is mounted. rfiles will unmount it and forget the folder; nothing in the cloud changes.", name = f.name).to_string()
+        t!("{name} is mounted. TimFolders will unmount it and forget the folder; nothing in the cloud changes.", name = f.name).to_string()
     } else {
-        t!("rfiles will forget this folder; nothing in the cloud changes.").to_string()
+        t!("TimFolders will forget this folder; nothing in the cloud changes.").to_string()
     };
     let title = t!("Remove {name}?", name = f.name).to_string();
     let rm = prompt::Button::new(t!("Remove"), Kind::Danger, move |_v, _window, cx| {
@@ -650,10 +650,10 @@ mod tests {
         // the same name always names the same unit — across runs, or an old unit could
         // never be found and taken down again
         assert_eq!(a, systemd_unit("Google Drive"));
-        assert!(a.starts_with("rfiles-cloud-google-drive-") && a.ends_with(".service"));
+        assert!(a.starts_with("timfolders-cloud-google-drive-") && a.ends_with(".service"));
         // a different name stays a different unit, even when the slugs match
         assert_ne!(a, systemd_unit("google-drive"));
         // anything outside the unit name's alphabet becomes a dash
-        assert!(systemd_unit("Meine Wolke!").starts_with("rfiles-cloud-meine-wolke-"));
+        assert!(systemd_unit("Meine Wolke!").starts_with("timfolders-cloud-meine-wolke-"));
     }
 }

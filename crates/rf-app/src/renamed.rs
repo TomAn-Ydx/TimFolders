@@ -1,6 +1,6 @@
-//! rfiles was called rustyfiles until 2026-11 (it began as the Linux port of
-//! [rustyfiles](https://github.com/gelenmedya/rustyfiles)). What an install under the old
-//! name left behind is taken over once, at start-up.
+//! TimFolders was called rfiles, and before that rustyfiles (until 2026-11; it began as the
+//! Linux port of [rustyfiles](https://github.com/gelenmedya/rustyfiles)). What an install under
+//! an old name left behind is taken over once, at start-up.
 
 /// Old `RUSTYFILES_*` variables count as their `RFILES_*` names, and the settings, data and
 /// cache folders move from `…/rustyfiles` to `…/rfiles` when the new ones don't exist yet.
@@ -22,8 +22,26 @@ pub fn adopt_old_name() {
         let (old, new) = (base.join("rustyfiles"), base.join("rfiles"));
         if old.is_dir() && !new.exists() {
             if let Err(e) = std::fs::rename(&old, &new) {
-                eprintln!("rfiles: couldn't move {} to {}: {e}", old.display(), new.display());
+                eprintln!("timfolders: couldn't move {} to {}: {e}", old.display(), new.display());
             }
+        }
+    }
+    // TimFolders (0.1) continues from rfiles: the user's settings and folder history are
+    // copied into the new folders the first time TimFolders runs.
+    carry_over(dirs::config_dir(), "settings.toml");
+    carry_over(dirs::data_local_dir(), "folder_history.json");
+}
+
+/// Copies `<base>/rfiles/<file>` to `<base>/timfolders/<file>` when that copy isn't there yet.
+fn carry_over(base: Option<std::path::PathBuf>, file: &str) {
+    let Some(base) = base else { return };
+    let (old, new) = (base.join("rfiles").join(file), base.join("timfolders").join(file));
+    if old.is_file() && !new.exists() {
+        if let Some(parent) = new.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(e) = std::fs::copy(&old, &new) {
+            eprintln!("timfolders: couldn't copy {} to {}: {e}", old.display(), new.display());
         }
     }
 }
@@ -36,10 +54,10 @@ pub fn adopt_old_integration() {
     }
     let Ok(exe) = std::env::current_exe() else { return };
     if rf_linux::default_fm::adopt_renamed("rustyfiles.desktop", &exe.to_string_lossy(), rf_linux::default_fm::CLASSES) {
-        log::info!("default file manager: now rfiles.desktop (was rustyfiles.desktop)");
+        log::info!("default file manager: now timfolders.desktop (was rustyfiles.desktop)");
     }
     if rf_linux::dialogs::adopt_renamed_autostart("rustyfiles", &exe) {
-        log::info!("start at login: now rfiles.desktop (was rustyfiles.desktop)");
+        log::info!("start at login: now timfolders.desktop (was rustyfiles.desktop)");
     }
     if rf_linux::dialogs::repoint_autostart("DirectLook", &exe.with_file_name("directlook")) {
         log::info!("DirectLook's start at login: now this install's directlook");

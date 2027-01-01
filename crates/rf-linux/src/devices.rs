@@ -51,7 +51,7 @@ pub fn list() -> Vec<Device> {
 }
 
 /// Mounts a phone, camera or iPhone (its URL from [`list`]) with a FUSE tool, for when gvfs
-/// isn't there: under `$XDG_RUNTIME_DIR/rfiles-devices/`. Fails with what to install when
+/// isn't there: under `$XDG_RUNTIME_DIR/timfolders-devices/`. Fails with what to install when
 /// no tool is.
 pub fn fuse_mount(url: &str) -> anyhow::Result<std::path::PathBuf> {
     use anyhow::{anyhow, bail};
@@ -64,7 +64,7 @@ pub fn fuse_mount(url: &str) -> anyhow::Result<std::path::PathBuf> {
         "gphoto2" => ("gphotofs", "gvfs-gphoto2", vec![format!("--port=usb:{:03},{:03}", dev.bus, dev.dev)]),
         _ => bail!("{url} is not a device"),
     };
-    let base = dirs::runtime_dir().unwrap_or_else(std::env::temp_dir).join("rfiles-devices");
+    let base = dirs::runtime_dir().unwrap_or_else(std::env::temp_dir).join("timfolders-devices");
     let dir = base.join(host.trim_matches(|c| c == '[' || c == ']').replace([':', ','], "_"));
     // mounted earlier (and still there)
     if crate::drives::mounts().iter().any(|(p, fs, _)| *p == dir && fs.starts_with("fuse")) {

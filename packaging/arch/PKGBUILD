@@ -1,14 +1,14 @@
-# Maintainer: Benjamin Fenech <benjamin@fenech.dev>
-# rfiles, Linux port: built from the latest commit of the GitHub repository.
+# Maintainer: Tim <demirag@outlook.com>
+# TimFolders, Linux port: built from the latest commit of the GitHub repository.
 # Build and install from this folder with: makepkg -si
 
-pkgname=rfiles-git
-_name=rfiles
-pkgver=0.3.0
+pkgname=timfolders-git
+_name=timfolders
+pkgver=0.1.0
 pkgrel=1
 pkgdesc='Fast file manager with tabs, dual panes and previews'
 arch=('x86_64' 'aarch64')
-url='https://github.com/benjaminfenech/rfiles'
+url='https://github.com/TomAn-Ydx/TimFolders'
 license=('MIT')
 depends=(
   'alsa-lib'
@@ -30,7 +30,7 @@ optdepends=(
   'libavif: full-size AVIF images'
   'libheif: full-size HEIC images'
   'libraw: camera RAW photos at full quality'
-  'ffmpeg: video formats rfiles cannot play on its own'
+  'ffmpeg: video formats TimFolders cannot play on its own'
   'kio-fuse: network locations (smb://, sftp://, ftp://) on KDE'
   'kdeconnect: KDE Connect devices in the sidebar'
   'gvfs-smb: network locations on GNOME and others (with gvfs)'
@@ -39,9 +39,10 @@ optdepends=(
   'git: git status and actions in repositories'
 )
 provides=("$_name")
-# rfiles was called rustyfiles before: this package takes the old one's place
-conflicts=("$_name" 'rustyfiles' 'rustyfiles-git')
-replaces=('rustyfiles-git')
+# TimFolders was called rfiles, and rfiles was called rustyfiles before: this package
+# takes the old ones' place
+conflicts=("$_name" 'rustyfiles' 'rustyfiles-git' 'rfiles' 'rfiles-git')
+replaces=('rustyfiles-git' 'rfiles-git')
 options=('!lto')
 # CI builds a given checkout instead: RFILES_SOURCE='git+file:///path#commit=<sha>'
 source=("$_name::${RFILES_SOURCE:-git+$url.git}")
@@ -49,7 +50,7 @@ sha256sums=('SKIP')
 
 pkgver() {
   cd "$_name"
-  # the workspace version, the number of commits and the commit: 0.3.0.r95.gabc1234
+  # the workspace version, the number of commits and the commit: 0.1.0.r95.gabc1234
   local ver
   ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
   printf '%s.r%s.g%s' "$ver" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
@@ -70,20 +71,20 @@ build() {
 
 package() {
   cd "$_name"
-  # DirectLook is found next to rfiles: both live in /usr/lib/rfiles
-  install -Dm755 target/release/rfiles "$pkgdir/usr/lib/$_name/rfiles"
+  # DirectLook is found next to TimFolders: both live in /usr/lib/timfolders
+  install -Dm755 target/release/timfolders "$pkgdir/usr/lib/$_name/timfolders"
   install -Dm755 target/release/directlook "$pkgdir/usr/lib/$_name/directlook"
   install -dm755 "$pkgdir/usr/bin"
-  ln -s "/usr/lib/$_name/rfiles" "$pkgdir/usr/bin/rfiles"
+  ln -s "/usr/lib/$_name/timfolders" "$pkgdir/usr/bin/timfolders"
 
-  install -Dm644 packaging/linux/rfiles.desktop "$pkgdir/usr/share/applications/rfiles.desktop"
-  # rfiles as the desktop portal's Open/Save dialog (Settings turns it on)
-  install -Dm644 packaging/linux/rfiles.portal "$pkgdir/usr/share/xdg-desktop-portal/portals/rfiles.portal"
-  install -Dm644 packaging/linux/org.freedesktop.impl.portal.desktop.rfiles.service \
-    "$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.rfiles.service"
-  install -Dm644 packaging/linux/io.github.benjaminfenech.rfiles.metainfo.xml \
-    "$pkgdir/usr/share/metainfo/io.github.benjaminfenech.rfiles.metainfo.xml"
-  install -Dm644 crates/rf-app/assets/rfiles.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/rfiles.svg"
-  install -Dm644 crates/rf-app/assets/rfiles.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/rfiles.png"
+  install -Dm644 packaging/linux/timfolders.desktop "$pkgdir/usr/share/applications/timfolders.desktop"
+  # TimFolders as the desktop portal's Open/Save dialog (Settings turns it on)
+  install -Dm644 packaging/linux/timfolders.portal "$pkgdir/usr/share/xdg-desktop-portal/portals/timfolders.portal"
+  install -Dm644 packaging/linux/org.freedesktop.impl.portal.desktop.timfolders.service \
+    "$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.timfolders.service"
+  install -Dm644 packaging/linux/io.github.TomAn-Ydx.TimFolders.metainfo.xml \
+    "$pkgdir/usr/share/metainfo/io.github.TomAn-Ydx.TimFolders.metainfo.xml"
+  install -Dm644 crates/rf-app/assets/timfolders.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/timfolders.svg"
+  install -Dm644 crates/rf-app/assets/timfolders.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/timfolders.png"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

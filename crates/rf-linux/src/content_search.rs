@@ -71,7 +71,7 @@ pub fn indexed(root: &Path, text: &str, max: usize) -> Option<(Source, Vec<PathB
 /// (asking Tracker directly would start its indexer on desktops that keep it off).
 fn bus_name_owned(name: &str) -> bool {
     if sandbox::is_flatpak() {
-        // the sandbox's bus proxy hides names rfiles may not talk to: ask the host's bus
+        // the sandbox's bus proxy hides names TimFolders may not talk to: ask the host's bus
         let mut c = sandbox::tool("gdbus", &[]);
         c.args(["call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", name]);
         return tool::run(c, Duration::from_secs(3)).is_ok_and(|r| r.ok && String::from_utf8_lossy(&r.stdout).contains("true"));

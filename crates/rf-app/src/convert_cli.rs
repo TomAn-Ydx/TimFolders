@@ -1,4 +1,4 @@
-//! `rfiles convert <files...> --to <format> [--quality 1-100] [--max <px>]`: the picture converter from a terminal or a script.
+//! `timfolders convert <files...> --to <format> [--quality 1-100] [--max <px>]`: the picture converter from a terminal or a script.
 //! The same work as the right-click menu's Convert (`rf_linux::convert::pictures`): the new files go next to the originals and
 //! never replace a file. No window, no settings: it prints one line a file, "source -> new" on stdout or "source: why" on
 //! stderr, and exits 0 when every file was converted, 1 when some were not, 2 for a command it cannot read (with the usage).
@@ -19,7 +19,7 @@ pub struct Job {
     pub max_side: Option<u32>,
 }
 
-const USAGE: &str = "usage: rfiles convert <files...> --to <png|jpg|webp|avif|jxl|bmp|tif|gif|ico|qoi> [--quality 1-100] [--max <pixels>]";
+const USAGE: &str = "usage: timfolders convert <files...> --to <png|jpg|webp|avif|jxl|bmp|tif|gif|ico|qoi> [--quality 1-100] [--max <pixels>]";
 
 /// Reads the words after `convert`. A format is named by its extension (`png`, `jpg`, `jpeg`, `tiff`, `jxl`...), in any case,
 /// with or without a dot. `--` ends the options, for a file whose name starts with `--`.
@@ -59,7 +59,7 @@ pub fn parse(args: &[String]) -> Result<Job, String> {
     Ok(Job { files, format, quality, max_side })
 }
 
-/// Runs `rfiles convert ...` (the words after `convert`). The exit code.
+/// Runs `timfolders convert ...` (the words after `convert`). The exit code.
 pub fn run(args: &[String]) -> i32 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}");

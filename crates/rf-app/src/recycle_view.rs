@@ -473,7 +473,7 @@ impl Render for RecycleView {
         let total: u64 = self.items.iter().map(|i| i.size).sum();
         let has_sel = !self.selected.is_empty();
         // Settings → Appearance → "Desktop icons": the desktop's own trash picture, as the
-        // tab's and the sidebar's row wear; rfiles' glyph stands in while it loads, and
+        // tab's and the sidebar's row wear; TimFolders' glyph stands in while it loads, and
         // whenever the setting is off. Drawn at twice the icon's size, so it stays sharp on
         // a scaled display.
         let mut title_icon: AnyElement = Icon::new(L::Trash).size(px(36.)).text_color(p.text_secondary).into_any_element();

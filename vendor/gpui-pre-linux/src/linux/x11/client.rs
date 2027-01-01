@@ -2585,7 +2585,7 @@ fn make_scroll_wheel_event(
     } else {
         scroll_delta
     };
-    // rfiles: Settings → Scrolling → "Scrolling speed"
+    // TimFolders: Settings → Scrolling → "Scrolling speed"
     let delta = crate::linux::scaled_delta(delta);
     gpui::ScrollEvent {
         position,

@@ -1,4 +1,4 @@
-//! A terminal inside rfiles, under the file list ("Run command here", F4): your shell in a
+//! A terminal inside TimFolders, under the file list ("Run command here", F4): your shell in a
 //! PTY, drawn with GPUI on top of alacritty_terminal's emulator (escape codes, colours,
 //! scrollback, full-screen programs).
 //!
@@ -170,8 +170,8 @@ impl TerminalPane {
         let size = GridSize { cols: cols.max(2), rows: rows.max(1) };
         let config = Config { scrolling_history: 10_000, ..Config::default() };
         let term = Arc::new(FairMutex::new(Term::new(config, &size, listener.clone())));
-        // TERM_PROGRAM tells shell startup files where they run (`[[ $TERM_PROGRAM == rfiles ]]`)
-        let env: HashMap<String, String> = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "rfiles")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        // TERM_PROGRAM tells shell startup files where they run (`[[ $TERM_PROGRAM == TimFolders ]]`)
+        let env: HashMap<String, String> = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "TimFolders")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         let on_host = rf_linux::sandbox::flatpak_id().is_some();
         // inside Flatpak: the user's shell on the host, not the sandbox's sh
         let shell = on_host.then(|| {
@@ -183,7 +183,7 @@ impl TerminalPane {
                     format!("--directory={}", dir.display()),
                     "--env=TERM=xterm-256color".into(),
                     "--env=COLORTERM=truecolor".into(),
-                    "--env=TERM_PROGRAM=rfiles".into(),
+                    "--env=TERM_PROGRAM=TimFolders".into(),
                     "sh".into(),
                     "-c".into(),
                     "exec \"${SHELL:-/bin/sh}\"".into(),

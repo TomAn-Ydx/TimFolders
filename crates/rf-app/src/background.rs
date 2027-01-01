@@ -22,15 +22,15 @@ pub fn quitting() -> bool {
 
 fn labels() -> rf_linux::tray::Labels {
     rf_linux::tray::Labels {
-        tooltip: "rfiles".into(),
-        open: t!("Open rfiles").into(),
+        tooltip: "TimFolders".into(),
+        open: t!("Open TimFolders").into(),
         new_window: t!("New window").into(),
         settings: t!("Settings").into(),
         quit: t!("Exit").into(),
     }
 }
 
-/// Bu süreç DirectLook: rfiles'ın bildirim alanı simgesi gösterilmez (DirectLook'un kendisi var).
+/// Bu süreç DirectLook: TimFolders'ın bildirim alanı simgesi gösterilmez (DirectLook'un kendisi var).
 pub static DIRECTLOOK_PROCESS: AtomicBool = AtomicBool::new(false);
 
 /// Settings changed: the tray icon is there exactly while background mode is on.
@@ -112,7 +112,7 @@ fn on_tray(e: rf_linux::tray::TrayEvent, cx: &mut App) {
     }
 }
 
-/// An operation ended: notify when it was long and rfiles is not in front, and give a sound when it was long, if so set.
+/// An operation ended: notify when it was long and TimFolders is not in front, and give a sound when it was long, if so set.
 pub fn op_finished(ops: &Entity<Ops>, id: u64, cx: &mut App) {
     let Some((title, phase, took)) = ops.read(cx).summary(id) else { return };
     notify_finish(title, phase, took, cx);

@@ -354,11 +354,11 @@ thread_local! {
 /// arrive re-entrantly while a draw is already on the stack (e.g. via nested
 /// message pumping in the Windows window procedure), instead of running a
 /// nested draw or panicking on the already-borrowed App.
-/// TEMP (drag-debug): append one line to /tmp/rfiles-drag.log; removed once the drag
+/// TEMP (drag-debug): append one line to /tmp/timfolders-drag.log; removed once the drag
 /// modifier-key bug is found.
 fn dbg_log_file(msg: &str) {
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/rfiles-drag.log") {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/timfolders-drag.log") {
         let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         let _ = writeln!(f, "[{ms}] {msg}");
     }

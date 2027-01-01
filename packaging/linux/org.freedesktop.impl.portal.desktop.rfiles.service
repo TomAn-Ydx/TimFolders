@@ -1,3 +1,0 @@
-[D-BUS Service]
-Name=org.freedesktop.impl.portal.desktop.rfiles
-Exec=/usr/bin/rfiles --file-chooser-service

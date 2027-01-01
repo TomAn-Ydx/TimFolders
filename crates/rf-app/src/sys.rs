@@ -160,7 +160,7 @@ pub fn native_separators(p: std::path::PathBuf) -> std::path::PathBuf {
 /// The app id window rules match (Wayland `app_id`, X11 `WM_CLASS`).
 pub fn app_id(name: &str) -> Option<String> {
     // Flatpak: the main window carries the app id, which names its desktop entry (icon, dock)
-    if let Some(id) = rf_linux::sandbox::flatpak_id().filter(|_| name == "rfiles") {
+    if let Some(id) = rf_linux::sandbox::flatpak_id().filter(|_| name == "timfolders") {
         return Some(id.to_string());
     }
     Some(name.to_string())

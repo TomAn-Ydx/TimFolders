@@ -610,7 +610,7 @@ mod tests {
     /// A folder's own `.directory` entry is the picture it gets, ahead of anything generic.
     #[test]
     fn a_folders_directory_entry_names_it_first() {
-        let dir = std::env::temp_dir().join("rfiles-directory-icons");
+        let dir = std::env::temp_dir().join("timfolders-directory-icons");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(".directory"), "[Desktop Entry]\nIcon=folder-violet\n").unwrap();
         let names = directory_icon_names(&dir);
@@ -669,7 +669,7 @@ mod tests {
 
     #[test]
     fn the_picker_walks_themes_and_writes_directory_files() {
-        let root = std::env::temp_dir().join(format!("rfiles-iconpick-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("timfolders-iconpick-{}", std::process::id()));
         let theme = root.join("icons").join("fake");
         std::fs::create_dir_all(theme.join("48x48")).unwrap();
         std::fs::create_dir_all(theme.join("scalable")).unwrap();

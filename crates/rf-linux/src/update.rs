@@ -6,7 +6,7 @@
 //!
 //! Every release carries `SHA256SUMS` and `SHA256SUMS.sig`, an Ed25519 signature made in CI
 //! with a key kept as a repository secret. Its public half, [`RELEASE_KEY`], is built into
-//! rfiles. A package is installed only when its SHA-256 is in a list that key signed: a
+//! timfolders. A package is installed only when its SHA-256 is in a list that key signed: a
 //! release or download swapped on GitHub's side, without the key, is refused.
 //!
 //! Everything here blocks (network, package tools): worker threads only.
@@ -21,7 +21,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 
 /// Where the releases are.
-pub const REPO: &str = "benjaminfenech/rfiles";
+pub const REPO: &str = "TomAn-Ydx/TimFolders";
 
 /// A published release.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,7 +44,7 @@ pub struct Asset {
     pub sha256: Option<String>,
 }
 
-/// How this copy of rfiles was installed, which decides the file an update takes and how it
+/// How this copy of timfolders was installed, which decides the file an update takes and how it
 /// is installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Install {
@@ -57,7 +57,7 @@ pub enum Install {
 }
 
 fn user_agent() -> String {
-    format!("rfiles/{} (updater)", env!("CARGO_PKG_VERSION"))
+    format!("timfolders/{} (updater)", env!("CARGO_PKG_VERSION"))
 }
 
 /// The latest published release (drafts and pre-releases are never "latest").
@@ -148,10 +148,10 @@ pub fn pick_asset<'a>(release: &'a Release, kind: Install, arch: &str) -> Option
     release.assets.iter().find(|a| {
         let n = a.name.as_str();
         match kind {
-            Install::Deb => n.starts_with("rfiles_") && n.ends_with(&format!("_{deb_arch}.deb")),
-            Install::Rpm => n.starts_with("rfiles-") && n.ends_with(&format!(".{arch}.rpm")),
-            Install::Arch => n.starts_with("rfiles-git-") && n.ends_with(&format!("-{arch}.pkg.tar.zst")),
-            Install::Flatpak => n.starts_with("rfiles-") && n.ends_with(&format!(".{arch}.flatpak")),
+            Install::Deb => n.starts_with("timfolders_") && n.ends_with(&format!("_{deb_arch}.deb")),
+            Install::Rpm => n.starts_with("timfolders-") && n.ends_with(&format!(".{arch}.rpm")),
+            Install::Arch => n.starts_with("timfolders-git-") && n.ends_with(&format!("-{arch}.pkg.tar.zst")),
+            Install::Flatpak => n.starts_with("timfolders-") && n.ends_with(&format!(".{arch}.flatpak")),
             Install::Other => false,
         }
     })
@@ -187,7 +187,7 @@ fn check_sums(sums: &[u8], sig: &[u8], key: &[u8; 32]) -> Result<std::collection
     use ring::signature::{ED25519, UnparsedPublicKey};
     UnparsedPublicKey::new(&ED25519, key)
         .verify(sums, sig)
-        .map_err(|_| anyhow!("the release's signature doesn't match rfiles' release key: not installing it"))?;
+        .map_err(|_| anyhow!("the release's signature doesn't match TimFolders' release key: not installing it"))?;
     let text = std::str::from_utf8(sums).context("SHA256SUMS")?;
     Ok(text
         .lines()
@@ -211,7 +211,7 @@ fn fetch_small(url: &str) -> Result<Vec<u8>> {
 /// Where updates are downloaded: the cache folder (inside Flatpak the host's, so the host's
 /// `flatpak` and `pkexec` can read the file).
 pub fn download_dir() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("rfiles").join("updates")
+    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("timfolders").join("updates")
 }
 
 /// Downloads `asset` into `dir` (older downloads there are removed) and checks its SHA-256.
@@ -318,15 +318,15 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = r#"{
-        "tag_name": "v0.8.0", "html_url": "https://github.com/benjaminfenech/rfiles/releases/tag/v0.8.0",
+        "tag_name": "v0.8.0", "html_url": "https://github.com/TomAn-Ydx/TimFolders/releases/tag/v0.8.0",
         "assets": [
-            {"name": "rfiles_0.8.0-1_amd64.deb", "browser_download_url": "https://x/a.deb", "size": 10, "digest": "sha256:ABCD"},
-            {"name": "rfiles_0.8.0-1_arm64.deb", "browser_download_url": "https://x/b.deb", "size": 10, "digest": null},
-            {"name": "rfiles-0.8.0-1.x86_64.rpm", "browser_download_url": "https://x/c.rpm", "size": 10},
-            {"name": "rfiles-0.8.0-1.aarch64.rpm", "browser_download_url": "https://x/d.rpm", "size": 10},
-            {"name": "rfiles-git-0.8.0.r400.gabc1234-1-x86_64.pkg.tar.zst", "browser_download_url": "https://x/e", "size": 10},
-            {"name": "rfiles-0.8.0.x86_64.flatpak", "browser_download_url": "https://x/f", "size": 10},
-            {"name": "rfiles-0.8.0.aarch64.flatpak", "browser_download_url": "https://x/g", "size": 10}
+            {"name": "timfolders_0.8.0-1_amd64.deb", "browser_download_url": "https://x/a.deb", "size": 10, "digest": "sha256:ABCD"},
+            {"name": "timfolders_0.8.0-1_arm64.deb", "browser_download_url": "https://x/b.deb", "size": 10, "digest": null},
+            {"name": "timfolders-0.8.0-1.x86_64.rpm", "browser_download_url": "https://x/c.rpm", "size": 10},
+            {"name": "timfolders-0.8.0-1.aarch64.rpm", "browser_download_url": "https://x/d.rpm", "size": 10},
+            {"name": "timfolders-git-0.8.0.r400.gabc1234-1-x86_64.pkg.tar.zst", "browser_download_url": "https://x/e", "size": 10},
+            {"name": "timfolders-0.8.0.x86_64.flatpak", "browser_download_url": "https://x/f", "size": 10},
+            {"name": "timfolders-0.8.0.aarch64.flatpak", "browser_download_url": "https://x/g", "size": 10}
         ]
     }"#;
 
@@ -354,18 +354,18 @@ mod tests {
     fn picks_the_file_for_this_install() {
         let r = parse_release(SAMPLE).unwrap();
         let name = |k, a| pick_asset(&r, k, a).map(|x| x.name.as_str());
-        assert_eq!(name(Install::Deb, "x86_64"), Some("rfiles_0.8.0-1_amd64.deb"));
-        assert_eq!(name(Install::Deb, "aarch64"), Some("rfiles_0.8.0-1_arm64.deb"));
-        assert_eq!(name(Install::Rpm, "aarch64"), Some("rfiles-0.8.0-1.aarch64.rpm"));
-        assert_eq!(name(Install::Arch, "x86_64"), Some("rfiles-git-0.8.0.r400.gabc1234-1-x86_64.pkg.tar.zst"));
+        assert_eq!(name(Install::Deb, "x86_64"), Some("timfolders_0.8.0-1_amd64.deb"));
+        assert_eq!(name(Install::Deb, "aarch64"), Some("timfolders_0.8.0-1_arm64.deb"));
+        assert_eq!(name(Install::Rpm, "aarch64"), Some("timfolders-0.8.0-1.aarch64.rpm"));
+        assert_eq!(name(Install::Arch, "x86_64"), Some("timfolders-git-0.8.0.r400.gabc1234-1-x86_64.pkg.tar.zst"));
         assert_eq!(name(Install::Arch, "aarch64"), None);
-        assert_eq!(name(Install::Flatpak, "x86_64"), Some("rfiles-0.8.0.x86_64.flatpak"));
+        assert_eq!(name(Install::Flatpak, "x86_64"), Some("timfolders-0.8.0.x86_64.flatpak"));
         assert_eq!(name(Install::Other, "x86_64"), None);
     }
 
     #[test]
     fn install_commands() {
-        let file = Path::new("/c/u/rfiles.pkg");
+        let file = Path::new("/c/u/timfolders.pkg");
         let line = |k, have: &dyn Fn(&str) -> bool, sys| {
             install_command(k, file, have, sys).map(|c| {
                 std::iter::once(c.get_program().to_string_lossy().into_owned()).chain(c.get_args().map(|a| a.to_string_lossy().into_owned())).collect::<Vec<_>>().join(" ")
@@ -374,18 +374,18 @@ mod tests {
         let all = |_: &str| true;
         let none = |_: &str| false;
         let zypper = |p: &str| p == "zypper";
-        assert_eq!(line(Install::Deb, &all, false).as_deref(), Some("pkexec apt-get install -y --allow-downgrades /c/u/rfiles.pkg"));
-        assert_eq!(line(Install::Deb, &none, false).as_deref(), Some("pkexec dpkg -i /c/u/rfiles.pkg"));
-        assert_eq!(line(Install::Rpm, &all, false).as_deref(), Some("pkexec dnf install -y /c/u/rfiles.pkg"));
-        assert_eq!(line(Install::Rpm, &zypper, false).as_deref(), Some("pkexec zypper --non-interactive install --allow-unsigned-rpm /c/u/rfiles.pkg"));
-        assert_eq!(line(Install::Arch, &all, false).as_deref(), Some("pkexec pacman -U --noconfirm /c/u/rfiles.pkg"));
-        assert_eq!(line(Install::Flatpak, &all, true).as_deref(), Some("flatpak install --system --noninteractive --reinstall --bundle /c/u/rfiles.pkg"));
+        assert_eq!(line(Install::Deb, &all, false).as_deref(), Some("pkexec apt-get install -y --allow-downgrades /c/u/timfolders.pkg"));
+        assert_eq!(line(Install::Deb, &none, false).as_deref(), Some("pkexec dpkg -i /c/u/timfolders.pkg"));
+        assert_eq!(line(Install::Rpm, &all, false).as_deref(), Some("pkexec dnf install -y /c/u/timfolders.pkg"));
+        assert_eq!(line(Install::Rpm, &zypper, false).as_deref(), Some("pkexec zypper --non-interactive install --allow-unsigned-rpm /c/u/timfolders.pkg"));
+        assert_eq!(line(Install::Arch, &all, false).as_deref(), Some("pkexec pacman -U --noconfirm /c/u/timfolders.pkg"));
+        assert_eq!(line(Install::Flatpak, &all, true).as_deref(), Some("flatpak install --system --noninteractive --reinstall --bundle /c/u/timfolders.pkg"));
         assert_eq!(line(Install::Other, &all, false), None);
     }
 
     #[test]
     fn refuses_files_without_a_checksum() {
-        let a = Asset { name: "rfiles_0.8.0-1_amd64.deb".into(), url: "https://invalid.invalid/x".into(), size: 1, sha256: None };
+        let a = Asset { name: "timfolders_0.8.0-1_amd64.deb".into(), url: "https://invalid.invalid/x".into(), size: 1, sha256: None };
         let dir = std::env::temp_dir().join(format!("rf-update-{}", std::process::id()));
         let e = download(&a, &dir, &|_, _| {}, &|| false).unwrap_err();
         assert!(e.to_string().contains("signed checksums"), "{e}");
@@ -398,11 +398,11 @@ mod tests {
         let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
         let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
         let key: [u8; 32] = pair.public_key().as_ref().try_into().unwrap();
-        let sums = format!("{}  rfiles_0.9.1-1_amd64.deb\n{}  rfiles-0.9.1.x86_64.flatpak\n", "ab".repeat(32), "CD".repeat(32));
+        let sums = format!("{}  timfolders_0.9.1-1_amd64.deb\n{}  timfolders-0.9.1.x86_64.flatpak\n", "ab".repeat(32), "CD".repeat(32));
         let sig = pair.sign(sums.as_bytes());
         let got = check_sums(sums.as_bytes(), sig.as_ref(), &key).unwrap();
-        assert_eq!(got["rfiles_0.9.1-1_amd64.deb"], "ab".repeat(32));
-        assert_eq!(got["rfiles-0.9.1.x86_64.flatpak"], "cd".repeat(32));
+        assert_eq!(got["timfolders_0.9.1-1_amd64.deb"], "ab".repeat(32));
+        assert_eq!(got["timfolders-0.9.1.x86_64.flatpak"], "cd".repeat(32));
         // a changed list, or another key: refused
         let swapped = sums.replace("ab", "ef");
         assert!(check_sums(swapped.as_bytes(), sig.as_ref(), &key).is_err());

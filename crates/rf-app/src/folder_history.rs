@@ -2,7 +2,7 @@
 //! folders are the last of them ([`listed`], Settings → Sidebar → Recent folders).
 //!
 //! A folder a tab lands on is recorded by [`record`]; the list is written a moment later on a worker, merged with what the
-//! file holds by then, so two rfiles processes keep each other's visits.
+//! file holds by then, so two TimFolders processes keep each other's visits.
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;

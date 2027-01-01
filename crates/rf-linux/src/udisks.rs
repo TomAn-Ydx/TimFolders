@@ -377,7 +377,7 @@ fn mount_usable(usable: &[&Volume], image: &Path) -> anyhow::Result<PathBuf> {
     match (first, err) {
         (Some(p), _) => Ok(p),
         (None, Some(e)) => Err(e),
-        (None, None) => Err(anyhow!("{} has no file system rfiles can open.", image.display())),
+        (None, None) => Err(anyhow!("{} has no file system TimFolders can open.", image.display())),
     }
 }
 
@@ -432,7 +432,7 @@ pub fn mount_image(image: &Path) -> anyhow::Result<PathBuf> {
     }
     // nothing to mount: let the image go again
     let _ = detach_loop_object(&c, &dev);
-    Err(anyhow!("{} has no file system rfiles can open.", image.display()))
+    Err(anyhow!("{} has no file system TimFolders can open.", image.display()))
 }
 
 /// Unlocks the LUKS volume `device` with `passphrase`, then mounts the file system inside and
@@ -458,7 +458,7 @@ pub fn unlock_and_mount(device: &Path, passphrase: &str) -> anyhow::Result<PathB
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    Err(anyhow!("{} is unlocked, but there's no file system inside that rfiles can open (LVM or another layer).", device.display()))
+    Err(anyhow!("{} is unlocked, but there's no file system inside that TimFolders can open (LVM or another layer).", device.display()))
 }
 
 /// UDisks' wording for a passphrase that doesn't fit (cryptsetup's, passed on).

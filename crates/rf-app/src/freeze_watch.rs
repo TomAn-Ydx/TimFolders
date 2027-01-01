@@ -69,7 +69,7 @@ pub fn start() {
 fn write_report(stalled: Duration) {
     let now_ms = || SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let mut out = format!(
-        "rfiles: the main thread has not ticked for {:.0}s\nreport written at {ms} ms since epoch\n\n",
+        "TimFolders: the main thread has not ticked for {:.0}s\nreport written at {ms} ms since epoch\n\n",
         stalled.as_secs_f64(),
         ms = now_ms(),
     );

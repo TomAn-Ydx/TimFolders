@@ -1462,7 +1462,7 @@ fn audio_options_dialog(items: Vec<PathBuf>, format: rf_convert::AudioFormat, wi
 }
 
 /// The archive formats a selection of archives can be turned into: zip, 7z and tar.zst, less the one every item already is. Empty
-/// when an item is no archive rfiles reads (told by the name).
+/// when an item is no archive TimFolders reads (told by the name).
 fn archive_convert_targets(items: &[PathBuf]) -> Vec<rf_archive::Format> {
     use rf_archive::Format;
     if items.is_empty() || !items.iter().all(|p| crate::archive_view::is_browsable(p)) {

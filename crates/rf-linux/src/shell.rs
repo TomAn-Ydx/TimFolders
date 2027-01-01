@@ -33,7 +33,7 @@ pub fn kioclient() -> Option<&'static str> {
 }
 
 /// `verb` None = open with the default app (`xdg-open`). "Open with" and the properties
-/// dialog are Windows shell verbs: Phase 1 (`.desktop` files) and rfiles' own window.
+/// dialog are Windows shell verbs: Phase 1 (`.desktop` files) and timfolders' own window.
 fn exec(path: &Path, verb: Option<&str>, _args: Option<&str>) -> anyhow::Result<()> {
     match verb {
         None => {
@@ -47,8 +47,8 @@ fn exec(path: &Path, verb: Option<&str>, _args: Option<&str>) -> anyhow::Result<
 ///
 /// With KIO on the system the job goes through `kioclient exec` — KDE's own launcher,
 /// which resolves files, folders and URLs alike, and shows its own error box (carrying
-/// rfiles' icon, via `--desktopfile`) when it cannot run the app. Otherwise a file goes
-/// to the app rfiles finds for its type (the one Properties shows and sets), not through
+/// timfolders' icon, via `--desktopfile`) when it cannot run the app. Otherwise a file goes
+/// to the app timfolders finds for its type (the one Properties shows and sets), not through
 /// `xdg-open`: outside GNOME and KDE that asks `file` for the type, which names an
 /// MP4 `video/x-m4v`, an alias `xdg-mime` doesn't follow, so the default set for
 /// `video/mp4` is passed over. Folders, URLs and types without an app still use `xdg-open`.
@@ -69,7 +69,7 @@ pub fn open(path: &Path) -> anyhow::Result<()> {
     }
 }
 
-/// The program rfiles would run for `path` (the first word of the app's `Exec=`, or
+/// The program timfolders would run for `path` (the first word of the app's `Exec=`, or
 /// `xdg-open` when no app is associated): lets the caller watch for the app's own
 /// process starting, so the "Opening…" feedback covers the app's startup too.
 pub fn app_prog(path: &Path) -> Option<String> {
@@ -184,9 +184,9 @@ pub fn watch_app(prog: &str, click: std::time::Instant, start_timeout: std::time
 pub fn open_watched(path: &Path) -> anyhow::Result<Option<std::process::Child>> {
     if let Some(kl) = kioclient() {
         let mut cmd = crate::sandbox::launch(kl);
-        // `--desktopfile rfiles`: without it KIO's error box wears a placeholder
-        // letter icon; with it the box carries rfiles' own icon.
-        cmd.args(["--noninteractive", "--desktopfile", "rfiles", "exec"]).arg(path);
+        // `--desktopfile timfolders`: without it KIO's error box wears a placeholder
+        // letter icon; with it the box carries TimFolders' own icon.
+        cmd.args(["--noninteractive", "--desktopfile", "timfolders", "exec"]).arg(path);
         match spawn_tracked(&mut cmd) {
             Ok(child) => return Ok(Some(child)),
             // the launcher itself could not start (removed mid-session?): fall back
@@ -283,7 +283,7 @@ mod tests {
     /// A private copy of `sleep`, named per test: the settle scan looks for any process
     /// of that name, so parallel tests must not see each other's processes.
     fn unique_sleep(tag: &str) -> std::path::PathBuf {
-        let dst = std::env::temp_dir().join(format!("rfiles-watch-{tag}-{}", std::process::id()));
+        let dst = std::env::temp_dir().join(format!("timfolders-watch-{tag}-{}", std::process::id()));
         std::fs::copy("/usr/bin/sleep", &dst).expect("copy sleep for the watch tests");
         dst
     }
@@ -306,7 +306,7 @@ mod tests {
     fn watch_app_reports_an_app_that_never_starts() {
         let click = std::time::Instant::now();
         assert_eq!(
-            watch_app("rfiles-no-such-app-xyz", click, std::time::Duration::from_millis(600), std::time::Duration::from_millis(100)),
+            watch_app("timfolders-no-such-app-xyz", click, std::time::Duration::from_millis(600), std::time::Duration::from_millis(100)),
             LaunchWatch::NotStarted
         );
     }

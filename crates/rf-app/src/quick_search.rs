@@ -1,9 +1,9 @@
 //! Quick search (Alt+Space by default): a small window over whatever app is in front that finds
-//! installed apps, files and folders (rfiles' name index), Chrome / Edge bookmarks, and
+//! installed apps, files and folders (TimFolders' name index), Chrome / Edge bookmarks, and
 //! offers a web search. Enter opens, Ctrl+Enter shows the item in its folder, Shift+Enter
 //! previews it with DirectLook, Esc closes. What is opened often comes first.
 //!
-//! The hotkey is registered by the running rfiles (`rf_linux::hotkey`); with "keep running in
+//! The hotkey is registered by the running TimFolders (`rf_linux::hotkey`); with "keep running in
 //! the background" on it works while no window is open.
 
 use std::collections::HashMap;
@@ -23,7 +23,7 @@ use crate::settings::{Settings, WebSearch};
 use crate::t;
 use crate::theme::{self, Palette};
 
-/// `rfiles.exe --quick-search` opens it too (in the running rfiles).
+/// `timfolders.exe --quick-search` opens it too (in the running TimFolders).
 pub const LAUNCH_ARG: &str = "--quick-search";
 
 const WIDTH: f32 = 680.;
@@ -38,7 +38,7 @@ const APPS_STALE: Duration = Duration::from_secs(300);
 // ---------------------------------------------------------------------------------------------
 // Starting
 
-/// This process warms the app list: the one rfiles (not DirectLook, not a test copy).
+/// This process warms the app list: the one TimFolders (not DirectLook, not a test copy).
 fn warms_up() -> bool {
     !crate::background::DIRECTLOOK_PROCESS.load(std::sync::atomic::Ordering::Relaxed)
         && std::env::var_os("RFILES_MULTI_INSTANCE").is_none()
@@ -62,7 +62,7 @@ fn launch(f: impl FnOnce() + Send + 'static) {
 }
 
 /// Warms the app list (call once at startup). The desktop's own shortcut opens the quick
-/// search (`rfiles --quick-search`): Wayland gives apps no global hotkeys.
+/// search (`timfolders --quick-search`): Wayland gives apps no global hotkeys.
 pub fn init(cx: &mut App) {
     if !warms_up() {
         return;
@@ -469,7 +469,7 @@ fn search(query: &str, engine: WebSearch, with_bookmarks: bool, index_on: bool) 
     // files and folders: the name index, every indexed drive
     let mut index_building = false;
     let status = rf_linux::indexer::status();
-    // on in Settings but not started yet (it starts a few seconds after rfiles): coming
+    // on in Settings but not started yet (it starts a few seconds after TimFolders): coming
     let index_off = !index_on;
     if index_on && status.is_empty() {
         index_building = true;
@@ -640,7 +640,7 @@ pub fn toggle(cx: &mut App) {
     let overlay = std::env::var_os("WAYLAND_DISPLAY").is_some().then(|| {
         use gpui_kit::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
         WindowKind::LayerShell(LayerShellOptions {
-            namespace: "rfiles-quick-search".into(),
+            namespace: "timfolders-quick-search".into(),
             layer: Layer::Overlay,
             anchor: Anchor::TOP,
             margin: Some((px(work[3] * 0.22), px(0.), px(0.), px(0.))),
@@ -770,7 +770,7 @@ impl QuickSearch {
                 crate::look::ipc::send(crate::look::ipc::Msg::Show(path.clone(), crate::look::ShowOpts::default()), true);
             }
             (Target::Path { path, dir: true }, How::Open) => {
-                // a folder opens in rfiles
+                // a folder opens in TimFolders
                 let msg = path.display().to_string();
                 cx.defer(move |cx| crate::workspace::route_ipc(msg, cx));
             }

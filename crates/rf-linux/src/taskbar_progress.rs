@@ -1,9 +1,9 @@
-//! Progress on rfiles' taskbar or dock icon while files copy, through the Unity LauncherEntry
+//! Progress on TimFolders' taskbar or dock icon while files copy, through the Unity LauncherEntry
 //! D-Bus API (`com.canonical.Unity.LauncherEntry`). KDE Plasma's task manager, Dash to Dock /
 //! Ubuntu Dock, Plank and Latte show it; elsewhere nothing happens. The Status Center shows the
 //! same progress in the window either way.
 //!
-//! The entry belongs to the app's desktop file, not a window: every rfiles window's icon shows
+//! The entry belongs to the app's desktop file, not a window: every TimFolders window's icon shows
 //! it. Signals go out from one background thread with its own session-bus connection, kept
 //! open: Plasma drops an entry's progress when its sender leaves the bus.
 
@@ -28,9 +28,9 @@ pub enum State {
 }
 
 const IFACE: &str = "com.canonical.Unity.LauncherEntry";
-const PATH: &str = "/io/github/benjaminfenech/rfiles/LauncherEntry";
+const PATH: &str = "/io/github/TomAn-Ydx/TimFolders/LauncherEntry";
 
-/// Shows `state` on rfiles' launcher icon. Cheap: the signal goes out on a background thread.
+/// Shows `state` on TimFolders' launcher icon. Cheap: the signal goes out on a background thread.
 pub fn set(state: State) {
     static TX: OnceLock<Option<Sender<State>>> = OnceLock::new();
     let tx = TX.get_or_init(|| {
@@ -64,7 +64,7 @@ pub fn set(state: State) {
     }
 }
 
-/// `application://<desktop file>`: the Flatpak's app id, or the packages' `rfiles.desktop`.
+/// `application://<desktop file>`: the Flatpak's app id, or the packages' `timfolders.desktop`.
 fn app_uri() -> String {
     let id = crate::sandbox::flatpak_id().map_or_else(|| crate::default_fm::DESKTOP_ID.to_string(), |id| format!("{id}.desktop"));
     format!("application://{id}")

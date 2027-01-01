@@ -84,7 +84,7 @@ pub fn init(cx: &mut App) {
             s.keybindings.insert(keys.clone(), action.clone());
         });
         // bind just the new key (re-binding the whole map would stack duplicates)
-        match cx.build_action(&format!("rfiles::{action}"), None) {
+        match cx.build_action(&format!("timfolders::{action}"), None) {
             Ok(a) => match KeyBinding::load(&keys, a, None, false, None, cx) {
                 Ok(b) => cx.bind_keys([b]),
                 Err(e) => log::warn!("keybinding {keys:?}: {e}"),

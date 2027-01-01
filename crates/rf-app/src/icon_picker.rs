@@ -37,7 +37,7 @@ pub fn open(current: Option<String>, icon_names: Vec<String>, icon_glyph: L, on_
         window_min_size: Some(size(px(560.), px(420.))),
         window_background: WindowBackgroundAppearance::MicaBackdrop,
         // its own app id, so tiling compositors float it like the other dialogs
-        app_id: Some("rfiles-dialog".into()),
+        app_id: Some("timfolders-dialog".into()),
         kind: WindowKind::Dialog,
         ..TitleBar::window_options()
     };

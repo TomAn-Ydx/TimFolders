@@ -1,7 +1,7 @@
-//! rfiles' own temporary files: archive members opened from DirectLook or "Open with",
+//! TimFolders' own temporary files: archive members opened from DirectLook or "Open with",
 //! thumbnailer output, new files for archives, and the like.
 //!
-//! They live under `~/.cache/rfiles/tmp`, created readable by you only, rather than in the
+//! They live under `~/.cache/timfolders/tmp`, created readable by you only, rather than in the
 //! shared `/tmp`: there other users could read them (members of password-protected archives
 //! included) or create the folder or file first and own it.
 
@@ -9,16 +9,16 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// The root: `~/.cache/rfiles/tmp`; without a home folder, `$XDG_RUNTIME_DIR/rfiles`, then
-/// `/tmp/rfiles-<uid>` (refused unless it's yours and private).
+/// The root: `~/.cache/timfolders/tmp`; without a home folder, `$XDG_RUNTIME_DIR/timfolders`, then
+/// `/tmp/timfolders-<uid>` (refused unless it's yours and private).
 pub fn root() -> PathBuf {
     if let Some(c) = dirs::cache_dir() {
-        return c.join("rfiles").join("tmp");
+        return c.join("timfolders").join("tmp");
     }
     if let Some(r) = dirs::runtime_dir() {
-        return r.join("rfiles");
+        return r.join("timfolders");
     }
-    std::env::temp_dir().join(format!("rfiles-{}", unsafe { libc::geteuid() }))
+    std::env::temp_dir().join(format!("timfolders-{}", unsafe { libc::geteuid() }))
 }
 
 /// [`root`], created private to you.
@@ -53,7 +53,7 @@ fn make_private(d: &Path) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} isn't a folder of yours", d.display())));
     }
     if m.mode() & 0o077 != 0 {
-        // ours but left open (an older rfiles, a umask): close it
+        // ours but left open (an older TimFolders, a umask): close it
         std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(())

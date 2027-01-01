@@ -175,7 +175,7 @@ impl LookManager {
     }
 
     /// Shows `path` in a new window instead of the active one (Linux, when the size must change:
-    /// see `sys::reopen_for_size`). The new window opens before the old one goes, so rfiles
+    /// see `sys::reopen_for_size`). The new window opens before the old one goes, so TimFolders
     /// never hears "closed" and keeps sending the selection.
     pub(crate) fn reopen(path: PathBuf, other: Option<PathBuf>, topmost: bool, cx: &mut App) {
         let old = Self::global(cx).active.take();
@@ -186,7 +186,7 @@ impl LookManager {
         Self::report_windows(cx);
     }
 
-    /// Two files side by side (Space on two selected files in rfiles): in the open window, else in
+    /// Two files side by side (Space on two selected files in TimFolders): in the open window, else in
     /// a new one.
     pub fn compare(left: PathBuf, right: PathBuf, cx: &mut App) {
         let (left, right) = (crate::sys::native_separators(left), crate::sys::native_separators(right));

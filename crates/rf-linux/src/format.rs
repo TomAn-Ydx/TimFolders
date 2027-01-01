@@ -12,7 +12,7 @@ use std::io::BufRead as _;
 
 use anyhow::{Context as _, anyhow, bail};
 
-/// A file system rfiles can create on a drive.
+/// A file system TimFolders can create on a drive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fs {
     Fat32,
@@ -163,7 +163,7 @@ pub enum Progress {
 }
 
 /// The marker line between the zero-fill and the mkfs command (see [`script`]).
-const MKFS_MARKER: &str = "__rfiles_mkfs__";
+const MKFS_MARKER: &str = "__timfolders_mkfs__";
 
 /// The shell command pkexec runs. Pure — unit-tested. The zero-fill reports its progress on
 /// stderr (merged into stdout with `status=progress`) and announces the mkfs phase with the
@@ -351,7 +351,7 @@ mod tests {
         // dd separates its updates with carriage returns when not on a terminal
         assert_eq!(progress_line("\r123456 bytes (123 kB) copied, 0 s, 1.2 MB/s"), Some(123_456));
         // mkfs chatter and the marker are not progress
-        assert_eq!(progress_line("__rfiles_mkfs__"), None);
+        assert_eq!(progress_line("__timfolders_mkfs__"), None);
         assert_eq!(progress_line("mkfs.fat 4.2 (2021-01-31)"), None);
         assert_eq!(progress_line(""), None);
     }

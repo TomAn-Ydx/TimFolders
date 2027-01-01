@@ -1,4 +1,4 @@
-//! Quick jump overlay (Ctrl+G): switch straight to a folder open in an rfiles window, a pinned or recent folder, or fuzzy-search
+//! Quick jump overlay (Ctrl+G): switch straight to a folder open in an timfolders window, a pinned or recent folder, or fuzzy-search
 //! folders and files across every indexed root (Settings → the file index). Index queries run off the UI thread.
 
 use std::collections::HashSet;
@@ -194,7 +194,7 @@ pub(crate) fn merge_rows(current_dir: Option<&Path>, raw_query: &str, locals: &[
     (typed, scored.into_iter().map(|(_, _, _, e)| e).collect())
 }
 
-/// Asks rfiles' name index, every root that is ready. Blocking: off the UI thread.
+/// Asks timfolders' name index, every root that is ready. Blocking: off the UI thread.
 fn search_disk(query: &str, index_on: bool, include_hidden: bool) -> (Vec<Entry>, IndexHint) {
     let trimmed = query.trim();
     let folded = crate::quick_search::fold(trimmed);
@@ -534,25 +534,25 @@ mod tests {
 
     #[test]
     fn several_words_match_across_the_path_and_the_name() {
-        let indexed = vec![file("/home/me/rfiles/crates/rf-app/src/picker.rs"), file("/home/me/other/picker.rs"), dir("/home/me/rfiles/outputs", Origin::Indexed)];
-        let (_, rows) = merge_rows(None, "rfiles picker", &[], &indexed);
+        let indexed = vec![file("/home/me/timfolders/crates/rf-app/src/picker.rs"), file("/home/me/other/picker.rs"), dir("/home/me/timfolders/outputs", Origin::Indexed)];
+        let (_, rows) = merge_rows(None, "timfolders picker", &[], &indexed);
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].path, PathBuf::from("/home/me/rfiles/crates/rf-app/src/picker.rs"));
+        assert_eq!(rows[0].path, PathBuf::from("/home/me/timfolders/crates/rf-app/src/picker.rs"));
     }
 
     #[test]
     fn the_index_token_is_the_longest_word_the_last_on_a_tie() {
         assert_eq!(index_search_token("ai picker").as_deref(), Some("picker"));
         assert_eq!(index_search_token("work docs").as_deref(), Some("docs"));
-        assert_eq!(index_search_token("  rfiles  ").as_deref(), Some("rfiles"));
+        assert_eq!(index_search_token("  timfolders  ").as_deref(), Some("timfolders"));
         assert_eq!(index_search_token("   "), None);
     }
 
     #[test]
     fn an_exact_name_and_a_shallower_path_come_first() {
-        let indexed = vec![file("/home/me/rfiles/target/debug/rfiles"), dir("/home/me/rfiles", Origin::Indexed)];
-        let (_, rows) = merge_rows(None, "rfiles", &[], &indexed);
-        assert_eq!(rows[0].path, PathBuf::from("/home/me/rfiles"));
+        let indexed = vec![file("/home/me/timfolders/target/debug/timfolders"), dir("/home/me/timfolders", Origin::Indexed)];
+        let (_, rows) = merge_rows(None, "timfolders", &[], &indexed);
+        assert_eq!(rows[0].path, PathBuf::from("/home/me/timfolders"));
     }
 
     #[test]

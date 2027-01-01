@@ -1644,7 +1644,7 @@ pub fn delete_ex(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, 
     }, None, Some(CardLogo::Delete), tip, Some(undo_slot));
 }
 
-/// Puts the operations' progress on rfiles' taskbar / dock icon (when it changed by a tenth of
+/// Puts the operations' progress on TimFolders' taskbar / dock icon (when it changed by a tenth of
 /// a percent or more).
 pub fn sync_taskbar(ops: &Entity<Ops>, cx: &mut App) {
     use rf_linux::taskbar_progress::State;

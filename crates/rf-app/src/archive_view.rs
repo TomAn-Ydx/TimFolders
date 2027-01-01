@@ -608,8 +608,8 @@ pub fn extract_items(paths: &[PathBuf], cancelled: &dyn Fn() -> bool, progress: 
 
 /// Deletes extraction folders older than two days (an app may still have a newer one open).
 pub fn clean_temp() {
-    // rfiles up to 0.9.0 extracted into the shared /tmp/rfiles-arsiv: remove ours
-    let old_root = std::env::temp_dir().join("rfiles-arsiv");
+    // timfolders up to 0.9.0 extracted into the shared /tmp/timfolders-arsiv: remove ours
+    let old_root = std::env::temp_dir().join("timfolders-arsiv");
     if rf_linux::private_tmp::is_own_dir(&old_root) {
         let _ = std::fs::remove_dir_all(&old_root);
     }

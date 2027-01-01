@@ -461,49 +461,6 @@ fn icon_button(id: impl Into<ElementId>, p: &Palette, icon: L, tip: impl Into<Sh
         .into_any_element()
 }
 
-/// A button shown inactive; clicking it does nothing.
-fn disabled_button(id: impl Into<ElementId>, p: &Palette, label: impl Into<SharedString>) -> AnyElement {
-    div()
-        .id(id)
-        .h(px(32.))
-        .px_4()
-        .flex()
-        .items_center()
-        .rounded(theme::RADIUS_SM)
-        .bg(p.hover)
-        .border_1()
-        .border_color(p.border)
-        .text_sm()
-        .text_color(p.text_secondary)
-        .opacity(0.6)
-        .child(label.into())
-        .into_any_element()
-}
-
-/// A switch shown inactive; clicking it does nothing.
-fn disabled_switch(id: impl Into<ElementId>, p: &Palette, on: bool) -> AnyElement {
-    let knob = if on { p.accent_text } else { p.text_secondary };
-    h_flex()
-        .gap_3()
-        .items_center()
-        .opacity(0.6)
-        .child(div().text_sm().text_color(p.text_secondary).child(if on { t!("On") } else { t!("Off") }))
-        .child(
-            h_flex()
-                .id(id)
-                .w(px(40.))
-                .h(px(20.))
-                .px(px(3.))
-                .items_center()
-                .rounded_full()
-                .border_1()
-                .when(on, |d| d.bg(p.accent).border_color(p.accent).justify_end())
-                .when(!on, |d| d.border_color(p.text_secondary))
-                .child(div().size(px(12.)).rounded_full().bg(knob)),
-        )
-        .into_any_element()
-}
-
 // ---------------------------------------------------------------- layout pieces
 
 /// The small accent dot on an icon's corner that says an update is waiting.
@@ -867,7 +824,7 @@ fn qs_command() -> &'static str {
         if let Some(id) = rf_linux::sandbox::flatpak_id() {
             return format!("flatpak run {id} --quick-search");
         }
-        "rfiles --quick-search".to_string()
+        "timfolders --quick-search".to_string()
     })
 }
 
@@ -1126,7 +1083,7 @@ fn general(p: &Palette, s: &Settings, window: &mut Window, cx: &mut App) -> Vec<
         p,
         L::AppWindow,
         t!("Instance behavior"),
-        Some(t!("What a second launch of rfiles does while one is running")),
+        Some(t!("What a second launch of TimFolders does while one is running")),
         {
             let mode = s.instance_mode;
             select_box(
@@ -1140,7 +1097,7 @@ fn general(p: &Palette, s: &Settings, window: &mut Window, cx: &mut App) -> Vec<
                     vec![
                         choice(InstanceMode::Single).with_tip(t!("A second launch opens its folder as a tab in the running window")),
                         choice(InstanceMode::Window).with_tip(t!("A second launch opens a new window in the running instance")),
-                        choice(InstanceMode::Multi).with_tip(t!("Each launch starts its own rfiles with its own window")),
+                        choice(InstanceMode::Multi).with_tip(t!("Each launch starts its own TimFolders with its own window")),
                     ]
                 },
             )
@@ -1631,14 +1588,14 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             p,
             L::Folder,
             t!("Desktop icons"),
-            Some(t!("Tabs, the window and the taskbar use the desktop's own icons — the same pictures the file list draws. Off: rfiles' own symbols.")),
+            Some(t!("Tabs, the window and the taskbar use the desktop's own icons — the same pictures the file list draws. Off: TimFolders' own symbols.")),
             Some(sw("desktop_icons", p, s.desktop_icons, |s, v| s.desktop_icons = v)),
             move || {
                 vec![
                     sub(
                         p,
                         &t!("Desktop icons in the side panel"),
-                        Some(&t!("The left bar's pins, drives and the trash use the desktop's own pictures. Tags keep rfiles' symbol, since theirs is coloured by the tag.")),
+                        Some(&t!("The left bar's pins, drives and the trash use the desktop's own pictures. Tags keep TimFolders' symbol, since theirs is coloured by the tag.")),
                         sw("sidebar_desktop_icons", p, s.sidebar_desktop_icons, |s, v| s.sidebar_desktop_icons = v),
                     ),
                     sub(
@@ -1758,7 +1715,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         let Some(d) = crate::themes::dir() else { return };
         let _ = std::fs::create_dir_all(&d);
         let msg = d.to_string_lossy().into_owned();
-        // the themes folder is rfiles' own browseable place: a tab in the running window,
+        // the themes folder is TimFolders' own browseable place: a tab in the running window,
         // as quick search opens folders. Deferred for the same reason as there: the click
         // is being dispatched on this very window, and a window on the update stack cannot
         // be updated until the frame ends (route_ipc would fail and open a new window).
@@ -3255,7 +3212,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         p,
         L::Eye,
         t!("Use DirectLook"),
-        Some(t!("Preview with Space. Runs as a separate program: it doesn't slow rfiles down, and if one closes the other is unaffected.")),
+        Some(t!("Preview with Space. Runs as a separate program: it doesn't slow TimFolders down, and if one closes the other is unaffected.")),
         switch("dl-enabled", p, enabled, move |_, cx| {
             settings::update(cx, |s| s.directlook_enabled = !enabled);
             if enabled {
@@ -3293,7 +3250,7 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             p,
             L::MousePointerClick,
             t!("Focus the window when it opens"),
-            Some(t!("When off, the keyboard stays in rfiles: arrow keys move between files")),
+            Some(t!("When off, the keyboard stays in TimFolders: arrow keys move between files")),
             lsw("look-focus", p, l.look_focus_on_open, |s, v| s.look_focus_on_open = v),
         ),
         card(p, L::CircleX, t!("Close when another window is activated"), Some(t!("Pinned windows stay open")), lsw("look-lostfocus", p, l.look_close_on_lost_focus, |s, v| s.look_close_on_lost_focus = v)),
@@ -3436,7 +3393,7 @@ fn advanced(p: &Palette, s: &Settings) -> Vec<AnyElement> {
         card(
             p,
             L::Power,
-            t!("Open rfiles when you log in"),
+            t!("Open TimFolders when you log in"),
             None,
             switch("start-win", p, start_on, move |window, _| {
                 if let Ok(exe) = std::env::current_exe() {
@@ -3458,7 +3415,7 @@ fn advanced(p: &Palette, s: &Settings) -> Vec<AnyElement> {
             p,
             L::Bell,
             t!("Notify when long operations finish"),
-            Some(t!("When copying, moving or compressing took over 10 seconds and rfiles isn't in front")),
+            Some(t!("When copying, moving or compressing took over 10 seconds and TimFolders isn't in front")),
             sw("notify-ops", p, s.notify_long_ops, |s, v| s.notify_long_ops = v),
         ),
         card(
@@ -3525,7 +3482,7 @@ fn advanced(p: &Palette, s: &Settings) -> Vec<AnyElement> {
             p,
             L::AppWindow,
             t!("Set as default file manager"),
-            Some(t!("Folders opened from other apps, and \"Show in folder\" in browsers, open in rfiles. Applies to this user only; turning it off brings back the previous file manager.")),
+            Some(t!("Folders opened from other apps, and \"Show in folder\" in browsers, open in TimFolders. Applies to this user only; turning it off brings back the previous file manager.")),
             switch("dfm", p, dfm_on, move |window, _| {
                 let exe = std::env::current_exe().map(|e| e.display().to_string()).unwrap_or_default();
                 std::thread::spawn(move || {
@@ -3579,7 +3536,7 @@ fn terminal_choice(p: &Palette, current: &str) -> AnyElement {
     })
 }
 
-/// "Use rfiles for Open and Save dialogs": the portal's FileChooser (see rf-linux file_chooser).
+/// "Use TimFolders for Open and Save dialogs": the portal's FileChooser (see rf-linux file_chooser).
 fn file_chooser_card(p: &Palette) -> AnyElement {
     static STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
     // 0 = not read yet, 1 = off, 2 = on, 3 = not installed (read on a worker thread)
@@ -3595,14 +3552,14 @@ fn file_chooser_card(p: &Palette) -> AnyElement {
     }
     let on = state == 2;
     let note = if state == 3 {
-        t!("Needs the deb, rpm or Arch package (it installs the desktop portal's rfiles.portal); the Flatpak can't add a portal backend.")
+        t!("Needs the deb, rpm or Arch package (it installs the desktop portal's timfolders.portal); the Flatpak can't add a portal backend.")
     } else {
-        t!("Apps that ask the desktop portal for a file dialog (Firefox, Chromium, GTK, Qt and Electron apps) get rfiles. Turning it off gives the dialog back.")
+        t!("Apps that ask the desktop portal for a file dialog (Firefox, Chromium, GTK, Qt and Electron apps) get TimFolders. Turning it off gives the dialog back.")
     };
     card(
         p,
         L::FolderOpen,
-        t!("Use rfiles for Open and Save dialogs"),
+        t!("Use TimFolders for Open and Save dialogs"),
         Some(note),
         if state == 3 {
             div().into_any_element()
@@ -3629,9 +3586,9 @@ fn open_url(url: &str) {
     });
 }
 
-const ISSUES_URL: &str = "https://github.com/benjaminfenech/rfiles/issues/new";
-const RELEASES_URL: &str = "https://github.com/benjaminfenech/rfiles/releases";
-/// The project rfiles grew out of.
+const ISSUES_URL: &str = "https://github.com/TomAn-Ydx/TimFolders/issues/new";
+const RELEASES_URL: &str = "https://github.com/TomAn-Ydx/TimFolders/releases";
+/// The project TimFolders grew out of.
 const UPSTREAM_URL: &str = "https://github.com/gelenmedya/rustyfiles";
 
 /// How far the download is: a thin bar, filled up to `pct`.
@@ -3645,27 +3602,28 @@ fn progress_bar(p: &Palette, pct: u8) -> AnyElement {
         .into_any_element()
 }
 
-/// Updates from GitHub Releases: shown, but disabled in this build.
-fn update_card(p: &Palette) -> AnyElement {
+/// Updates from GitHub Releases: a check, the release page and the install, all live.
+fn update_card(p: &Palette, cx: &App) -> AnyElement {
     use crate::about::UpdateState as S;
-    let check = |p: &Palette| disabled_button("upd-check", p, "Check now");
+    let check = |p: &Palette| button("upd-check", p, "Check now", |_, cx| crate::about::run(cx, || crate::about::check(true)));
     let (icon, text, control): (L, String, AnyElement) = match crate::about::update_state() {
-        S::Idle => (L::RefreshCw, "Updates come from rfiles' releases on GitHub.".into(), check(p)),
+        S::Idle => (L::RefreshCw, "Updates come from TimFolders' releases on GitHub.".into(), check(p)),
         S::Checking => (L::RefreshCw, "Checking…".into(), div().into_any_element()),
-        S::UpToDate => (L::CircleCheck, format!("rfiles {} is the latest version.", crate::about::version()), check(p)),
+        S::UpToDate => (L::CircleCheck, format!("TimFolders {} is the latest version.", crate::about::version()), check(p)),
         S::Available(r) => {
-            let notes = disabled_button("upd-notes", p, "Release notes");
+            let notes_url = format!("https://github.com/{}/releases/tag/v{}", rf_linux::update::REPO, r.version);
+            let notes = button("upd-notes", p, "Release notes", move |_, _| open_url(&notes_url));
             let action = if crate::about::installable() {
-                disabled_button("upd-install", p, "Install")
+                button("upd-install", p, "Install", |_, cx| crate::about::start_install(cx))
             } else {
-                disabled_button("upd-page", p, "Download")
+                button("upd-page", p, "Download", |_, _| open_url(RELEASES_URL))
             };
             let how = if crate::about::installable() { "Your desktop may ask for your password to install it." } else { "This copy wasn't installed from a package: download it from the release page." };
-            (L::Download, format!("rfiles {} is available. {how}", r.version), h_flex().gap_2().child(notes).child(action).into_any_element())
+            (L::Download, format!("TimFolders {} is available. {how}", r.version), h_flex().gap_2().child(notes).child(action).into_any_element())
         }
-        S::Downloading(v, pct) => (L::Download, format!("Downloading rfiles {v}… {pct}%"), progress_bar(p, pct)),
-        S::Installing(v) => (L::Download, format!("Installing rfiles {v}…"), div().into_any_element()),
-        S::Installed(v) => (L::CircleCheck, format!("rfiles {v} is installed. Restart to use it."), disabled_button("upd-restart", p, "Restart rfiles")),
+        S::Downloading(v, pct) => (L::Download, format!("Downloading TimFolders {v}… {pct}%"), progress_bar(p, pct)),
+        S::Installing(v) => (L::Download, format!("Installing TimFolders {v}…"), div().into_any_element()),
+        S::Installed(v) => (L::CircleCheck, format!("TimFolders {v} is installed. Restart to use it."), button("upd-restart", p, "Restart TimFolders", |_, cx| crate::about::restart(cx))),
         S::Failed(e) => (L::TriangleAlert, format!("Update failed: {e}"), check(p)),
     };
     let dot = crate::about::update_waiting();
@@ -3680,17 +3638,17 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         card(
             p,
             L::FolderOpen,
-            "rfiles",
+            "TimFolders",
             Some(&version),
-            button("copy-ver", p, t!("Copy"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(format!("rfiles {ver}")))),
+            button("copy-ver", p, t!("Copy"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(format!("TimFolders {ver}")))),
         ),
-        update_card(p),
+        update_card(p, cx),
         card(
             p,
             L::RefreshCw,
             "Check for updates automatically",
-            Some("Soon after rfiles starts, then once a day. Nothing is installed without asking."),
-            disabled_switch("auto-upd", p, false),
+            Some("Soon after TimFolders starts, then once a day. Nothing is installed without asking."),
+            sw("auto-upd", p, cx.global::<crate::settings::Settings>().auto_update, |s, v| s.auto_update = v),
         ),
         section(p, "GitHub"),
         link_row(p, "gh-issue", L::MessageSquare, t!("Report a bug or suggest something"), None, |_, _| open_url(ISSUES_URL)),
@@ -3778,7 +3736,7 @@ fn pick_into(_window: &mut Window, cx: &mut App, title: &str, target: PickTarget
             0 => pick(owner, &title, Pick::File { filters: &f(&images) }),
             // Linux programs have no extension to filter on
             1 => pick(owner, &title, Pick::File { filters: &Vec::new() }),
-            2 => pick(owner, &title, Pick::Save { filters: &f(&toml), default_name: "rfiles-ayarlar.toml" }),
+            2 => pick(owner, &title, Pick::Save { filters: &f(&toml), default_name: "timfolders-ayarlar.toml" }),
             _ => pick(owner, &title, Pick::File { filters: &f(&toml) }),
         };
         let _ = tx.send(r);

@@ -5,7 +5,7 @@ exclude = ["fuzz"]
 members = ["crates/rf-core", "crates/rf-linux", "crates/rf-app", "crates/rf-archive", "crates/rf-player", "crates/rf-convert", "crates/rf-jxl"]
 
 [workspace.package]
-version = "0.18.2-rafa"
+version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -83,7 +83,7 @@ debug = false
 # Iterating on optimized builds: release without LTO, incremental. A one-line change in rf-app
 # took 144 s with --release (thin LTO links the two exes) against ~10 s in dev (measured by the
 # rustbuilder session). Speed numbers and published builds still come from --release.
-#   cargo build --profile fast -p rf-app   →   target/fast/rfiles
+#   cargo build --profile fast -p rf-app   →   target/fast/timfolders
 [profile.fast]
 inherits = "release"
 lto = false

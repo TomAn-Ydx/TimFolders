@@ -3025,7 +3025,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
             wl_pointer::Event::Frame => {
                 if state.scroll_event_received {
                     state.scroll_event_received = false;
-                    // rfiles: Settings → Scrolling → "Scrolling speed"
+                    // TimFolders: Settings → Scrolling → "Scrolling speed"
                     let continuous = state.continuous_scroll_delta.take().map(crate::linux::scaled_delta);
                     let discrete = state.discrete_scroll_delta.take().map(crate::linux::scaled_delta);
                     if let Some(continuous) = continuous {

@@ -107,7 +107,7 @@ impl<'de> Deserialize<'de> for Lang {
     }
 }
 
-/// Names in their own language, for every locale rfiles ships (shown when a file exists).
+/// Names in their own language, for every locale TimFolders ships (shown when a file exists).
 const NATIVE: &[(&str, &str)] = &[
     ("af", "Afrikaans"),
     ("ar", "العربية"),

@@ -1,5 +1,5 @@
 # makepkg's working files
-/rfiles/
+/timfolders/
 /src/
 /pkg/
 *.pkg.tar.*

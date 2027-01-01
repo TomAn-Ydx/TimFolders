@@ -782,12 +782,12 @@
   "en": "Default file manager (experimental)"
  },
  {
-  "id": "a4f1a5f3",
-  "en": "Folders and Win+E open in rfiles. Install it first with scripts\\install.ps1 (currently running from the build folder)."
+  "id": "3dcf65ed",
+  "en": "Folders and Win+E open in TimFolders. Install it first with scripts\\install.ps1 (currently running from the build folder)."
  },
  {
-  "id": "f69283f6",
-  "en": "Folders and Win+E open in rfiles. Applies to this user only and can be reverted at any time."
+  "id": "b5da634c",
+  "en": "Folders and Win+E open in TimFolders. Applies to this user only and can be reverted at any time."
  },
  {
   "id": "18fe739b",
@@ -858,12 +858,12 @@
   "en": "Copying from archive:"
  },
  {
-  "id": "8cbca181",
-  "en": "Open archives with rfiles"
+  "id": "677474c7",
+  "en": "Open archives with TimFolders"
  },
  {
-  "id": "d3a6d346",
-  "en": "The default app for zip, 7z, rar and tar is chosen in Windows. Make rfiles the default on the page that opens."
+  "id": "f62de8b8",
+  "en": "The default app for zip, 7z, rar and tar is chosen in Windows. Make TimFolders the default on the page that opens."
  },
  {
   "id": "9a3135ee",
@@ -1387,7 +1387,8 @@
  },
  {
   "id": "eeceb380",
-  "en": "Pick Another App"
+  "en": "Pick Another App",
+  "new": true
  },
  {
   "id": "be0684ed",
@@ -1658,12 +1659,12 @@
   "en": "Self-reported result · free and open source · Windows"
  },
  {
-  "id": "b2053238",
-  "en": "Downloading rfiles {v}"
+  "id": "8561bdb6",
+  "en": "Downloading TimFolders {v}"
  },
  {
-  "id": "8e4f76b7",
-  "en": "rfiles {v} is ready"
+  "id": "f4a719f9",
+  "en": "TimFolders {v} is ready"
  },
  {
   "id": "af2c94df",
@@ -1878,20 +1879,20 @@
   "en": "Couldn't copy to the clipboard"
  },
  {
-  "id": "ee2d27a9",
-  "en": "rfiles opened a 100,000-file folder on my PC in {ours}. File Explorer took {theirs}."
+  "id": "4b048627",
+  "en": "TimFolders opened a 100,000-file folder on my PC in {ours}. File Explorer took {theirs}."
  },
  {
-  "id": "00400feb",
-  "en": "On this PC, rfiles opened the big folder {x} faster than File Explorer."
+  "id": "a4b99259",
+  "en": "On this PC, TimFolders opened the big folder {x} faster than File Explorer."
  },
  {
-  "id": "58f745eb",
-  "en": "rfiles' engines and Windows'"
+  "id": "b76a3c11",
+  "en": "TimFolders' engines and Windows'"
  },
  {
-  "id": "dcf9f18b",
-  "en": "rfiles: a fast, free and open-source file manager for Windows."
+  "id": "72d55e85",
+  "en": "TimFolders: a fast, free and open-source file manager for Windows."
  },
  {
   "id": "020d5f14",
@@ -1966,8 +1967,8 @@
   "en": "Medians of 3 runs (a warm-up run isn't counted). Time: from starting the app until its window stops changing for 500 ms. * The app was already running: CPU counts from when the window appeared, memory is the whole process."
  },
  {
-  "id": "8f388ffd",
-  "en": "rfiles is free and made by one person. If you like it, star it on GitHub: it helps others find it."
+  "id": "bcd53e37",
+  "en": "TimFolders is free and made by one person. If you like it, star it on GitHub: it helps others find it."
  },
  {
   "id": "2eb91597",
@@ -2442,8 +2443,8 @@
   "en": "Checking…"
  },
  {
-  "id": "64d5cdfc",
-  "en": "rfiles is up to date."
+  "id": "9b2e8ca2",
+  "en": "TimFolders is up to date."
  },
  {
   "id": "7dce12c7",
@@ -2490,8 +2491,8 @@
   "en": "Star it on GitHub"
  },
  {
-  "id": "c814d9c7",
-  "en": "If rfiles is useful to you, it helps others find it."
+  "id": "3ac49a7d",
+  "en": "If TimFolders is useful to you, it helps others find it."
  },
  {
   "id": "5007d995",
@@ -2506,8 +2507,8 @@
   "en": "Update ready"
  },
  {
-  "id": "36b9a8e4",
-  "en": "Enjoying rfiles? A star on GitHub helps others find it."
+  "id": "74f82882",
+  "en": "Enjoying TimFolders? A star on GitHub helps others find it."
  },
  {
   "id": "51677b91",
@@ -2518,16 +2519,16 @@
   "en": "Don't show again"
  },
  {
-  "id": "68e3451c",
-  "en": "rfiles in Open / Save dialogs"
+  "id": "6f58e38a",
+  "en": "TimFolders in Open / Save dialogs"
  },
  {
-  "id": "8d9f14f4",
-  "en": "Apps' open, save and select-folder dialogs open in rfiles. Apps that add their own options to the dialog keep Windows' one. Apps already running pick it up once restarted."
+  "id": "3f8f5c46",
+  "en": "Apps' open, save and select-folder dialogs open in TimFolders. Apps that add their own options to the dialog keep Windows' one. Apps already running pick it up once restarted."
  },
  {
-  "id": "a3180601",
-  "en": "rustyfiles_dialog.dll is missing: install rfiles with the install script."
+  "id": "d7761feb",
+  "en": "rustyfiles_dialog.dll is missing: install TimFolders with the install script."
  },
  {
   "id": "da5ac4f8",
@@ -2658,8 +2659,8 @@
   "en": "DirectLook icon in the notification area"
  },
  {
-  "id": "0cb5cdfe",
-  "en": "Not shown while rfiles runs in the background: then rfiles' icon is the only one"
+  "id": "a84beee6",
+  "en": "Not shown while TimFolders runs in the background: then TimFolders' icon is the only one"
  },
  {
   "id": "b13c71bc",
@@ -3094,8 +3095,8 @@
   "en": "settings.toml opens in a text editor"
  },
  {
-  "id": "701a1194",
-  "en": "Open rfiles when Windows starts"
+  "id": "7b82c2be",
+  "en": "Open TimFolders when Windows starts"
  },
  {
   "id": "de49995f",
@@ -3106,8 +3107,8 @@
   "en": "Set as default file manager"
  },
  {
-  "id": "cae6467b",
-  "en": "Folders and Win+E open with rfiles. Applies to this user only and can be reverted at any time."
+  "id": "0b341689",
+  "en": "Folders and Win+E open with TimFolders. Applies to this user only and can be reverted at any time."
  },
  {
   "id": "2c662706",
@@ -3514,12 +3515,12 @@
   "en": "Notify when long operations finish"
  },
  {
-  "id": "ebb5eb9b",
-  "en": "When copying, moving or compressing took over 10 seconds and rfiles isn't in front"
+  "id": "8151593d",
+  "en": "When copying, moving or compressing took over 10 seconds and TimFolders isn't in front"
  },
  {
-  "id": "615ed8f2",
-  "en": "Open rfiles"
+  "id": "19599dac",
+  "en": "Open TimFolders"
  },
  {
   "id": "34ce44a5",
@@ -3782,8 +3783,8 @@
   "en": "This image could not be opened"
  },
  {
-  "id": "915b4481",
-  "en": "Open in rfiles"
+  "id": "c41a47c7",
+  "en": "Open in TimFolders"
  },
  {
   "id": "98fe03c5",
@@ -3822,8 +3823,8 @@
   "en": "Preview with Space in Explorer and on the desktop too"
  },
  {
-  "id": "ed22b83e",
-  "en": "When on, rfiles keeps running in the background and opens when Windows starts (icon in the notification area)"
+  "id": "fce9d948",
+  "en": "When on, TimFolders keeps running in the background and opens when Windows starts (icon in the notification area)"
  },
  {
   "id": "1f16c35e",
@@ -3926,12 +3927,12 @@
   "en": "Use DirectLook"
  },
  {
-  "id": "2e98e9a7",
-  "en": "Preview with Space. Runs as a separate program: it doesn't slow rfiles down, and if one closes the other is unaffected."
+  "id": "f6ec669d",
+  "en": "Preview with Space. Runs as a separate program: it doesn't slow TimFolders down, and if one closes the other is unaffected."
  },
  {
-  "id": "7e364d70",
-  "en": "DirectLook keeps running in the background and opens when Windows starts (icon in the notification area), even while rfiles is closed"
+  "id": "ded607be",
+  "en": "DirectLook keeps running in the background and opens when Windows starts (icon in the notification area), even while TimFolders is closed"
  },
  {
   "id": "dbf0cddf",
@@ -4526,8 +4527,8 @@
   "en": "This archive is password-protected"
  },
  {
-  "id": "ea18ec08",
-  "en": "This archive uses the old encryption of RAR 1.5/2.0, which rfiles doesn't open. WinRAR or 7-Zip can."
+  "id": "e0f0b986",
+  "en": "This archive uses the old encryption of RAR 1.5/2.0, which TimFolders doesn't open. WinRAR or 7-Zip can."
  },
  {
   "id": "bc9c86ab",
@@ -4538,8 +4539,8 @@
   "en": "This file isn't an archive, or its start is damaged."
  },
  {
-  "id": "138394b5",
-  "en": "This is a very old archive in the RAR 1.3/1.4 format (1990s), which rfiles doesn't open. WinRAR or 7-Zip can."
+  "id": "d47d1d97",
+  "en": "This is a very old archive in the RAR 1.3/1.4 format (1990s), which TimFolders doesn't open. WinRAR or 7-Zip can."
  },
  {
   "id": "02f3e4da",
@@ -5031,20 +5032,20 @@
   "en": "smb://server/share in the address bar, instead of where it is mounted (/run/user/…)"
  },
  {
-  "id": "e17dba5f",
-  "en": "When off, the keyboard stays in rfiles: arrow keys move between files"
+  "id": "4d77fd4d",
+  "en": "When off, the keyboard stays in TimFolders: arrow keys move between files"
  },
  {
-  "id": "e2bc337e",
-  "en": "Open rfiles when you log in"
+  "id": "6c3e7ea8",
+  "en": "Open TimFolders when you log in"
  },
  {
   "id": "8515e5f4",
   "en": "Copying, moving to another drive and permanent deletion use our parallel engine. When off, files are copied one at a time."
  },
  {
-  "id": "0ad7d225",
-  "en": "Folders opened from other apps, and \"Show in folder\" in browsers, open in rfiles. Applies to this user only; turning it off brings back the previous file manager."
+  "id": "b3e476db",
+  "en": "Folders opened from other apps, and \"Show in folder\" in browsers, open in TimFolders. Applies to this user only; turning it off brings back the previous file manager."
  },
  {
   "id": "c5302ee5",
@@ -5103,8 +5104,8 @@
   "en": "Encrypted volume"
  },
  {
-  "id": "27841d23",
-  "en": "Open rfiles quick search"
+  "id": "2791cb1d",
+  "en": "Open TimFolders quick search"
  },
  {
   "id": "5b71d057",
@@ -5171,16 +5172,16 @@
   "en": "Files to save"
  },
  {
-  "id": "ac00cfc8",
-  "en": "Needs the deb, rpm or Arch package (it installs the desktop portal's rfiles.portal); the Flatpak can't add a portal backend."
+  "id": "af4493ea",
+  "en": "Needs the deb, rpm or Arch package (it installs the desktop portal's timfolders.portal); the Flatpak can't add a portal backend."
  },
  {
-  "id": "c01651ec",
-  "en": "Apps that ask the desktop portal for a file dialog (Firefox, Chromium, GTK, Qt and Electron apps) get rfiles. Turning it off gives the dialog back."
+  "id": "216279c2",
+  "en": "Apps that ask the desktop portal for a file dialog (Firefox, Chromium, GTK, Qt and Electron apps) get TimFolders. Turning it off gives the dialog back."
  },
  {
-  "id": "de824b35",
-  "en": "Use rfiles for Open and Save dialogs"
+  "id": "8e677a6f",
+  "en": "Use TimFolders for Open and Save dialogs"
  },
  {
   "id": "4822d6ae",
@@ -5700,8 +5701,8 @@
   "new": true
  },
  {
-  "id": "fa12caec",
-  "en": "Tabs, the window and the taskbar use the desktop's own icons — the same pictures the file list draws. Off: rfiles' own symbols.",
+  "id": "bc5a027a",
+  "en": "Tabs, the window and the taskbar use the desktop's own icons — the same pictures the file list draws. Off: TimFolders' own symbols.",
   "new": true
  },
  {
@@ -5710,8 +5711,8 @@
   "new": true
  },
  {
-  "id": "74a55658",
-  "en": "The left bar's pins, drives and the trash use the desktop's own pictures. Tags keep rfiles' symbol, since theirs is coloured by the tag.",
+  "id": "3f8c767a",
+  "en": "The left bar's pins, drives and the trash use the desktop's own pictures. Tags keep TimFolders' symbol, since theirs is coloured by the tag.",
   "new": true
  },
  {
@@ -5785,8 +5786,8 @@
   "new": true
  },
  {
-  "id": "6a902301",
-  "en": "rfiles formats with a mkfs tool per file system: dosfstools (FAT32), ntfs-3g (NTFS), exfatprogs (exFAT), btrfs-progs (Btrfs). Install one and try again.",
+  "id": "ad2ab793",
+  "en": "TimFolders formats with a mkfs tool per file system: dosfstools (FAT32), ntfs-3g (NTFS), exfatprogs (exFAT), btrfs-progs (Btrfs). Install one and try again.",
   "new": true
  },
  {
@@ -7438,8 +7439,8 @@
   "new": true
  },
  {
-  "id": "5dcb4e20",
-  "en": "This rclone mount was started outside rfiles. A cloud folder will point at it; the mount itself keeps running.",
+  "id": "c33ad002",
+  "en": "This rclone mount was started outside TimFolders. A cloud folder will point at it; the mount itself keeps running.",
   "new": true
  },
  {
@@ -7463,8 +7464,8 @@
   "new": true
  },
  {
-  "id": "a66fb5a4",
-  "en": "rclone has no account yet. Add one with 'rclone config' in a terminal; rfiles will find it here.",
+  "id": "9a392b02",
+  "en": "rclone has no account yet. Add one with 'rclone config' in a terminal; TimFolders will find it here.",
   "new": true
  },
  {
@@ -7528,8 +7529,8 @@
   "new": true
  },
  {
-  "id": "3eaa9c84",
-  "en": "Mount when rfiles starts",
+  "id": "555c0616",
+  "en": "Mount when TimFolders starts",
   "new": true
  },
  {
@@ -7563,13 +7564,13 @@
   "new": true
  },
  {
-  "id": "89100099",
-  "en": "{name} is mounted. rfiles will unmount it and forget the folder; nothing in the cloud changes.",
+  "id": "9669fc8b",
+  "en": "{name} is mounted. TimFolders will unmount it and forget the folder; nothing in the cloud changes.",
   "new": true
  },
  {
-  "id": "37ed1a5d",
-  "en": "rfiles will forget this folder; nothing in the cloud changes.",
+  "id": "e2fa875f",
+  "en": "TimFolders will forget this folder; nothing in the cloud changes.",
   "new": true
  },
  {
@@ -7663,8 +7664,8 @@
   "new": true
  },
  {
-  "id": "62340eb0",
-  "en": "rclone has no account yet. Set one up now, or run 'rclone config' in a terminal; rfiles will find it here.",
+  "id": "85602b9e",
+  "en": "rclone has no account yet. Set one up now, or run 'rclone config' in a terminal; TimFolders will find it here.",
   "new": true
  },
  {
@@ -7803,8 +7804,8 @@
   "new": true
  },
  {
-  "id": "8f5f48a3",
-  "en": "The account is saved in rclone's configuration and stays after rfiles closes.",
+  "id": "1e09c499",
+  "en": "The account is saved in rclone's configuration and stays after TimFolders closes.",
   "new": true
  },
  {
@@ -8053,8 +8054,8 @@
   "new": true
  },
  {
-  "id": "00e62992",
-  "en": "What a second launch of rfiles does while one is running",
+  "id": "bb982464",
+  "en": "What a second launch of TimFolders does while one is running",
   "new": true
  },
  {
@@ -8068,8 +8069,8 @@
   "new": true
  },
  {
-  "id": "e19c1fe5",
-  "en": "Each launch starts its own rfiles with its own window",
+  "id": "f4a6c763",
+  "en": "Each launch starts its own TimFolders with its own window",
   "new": true
  },
  {

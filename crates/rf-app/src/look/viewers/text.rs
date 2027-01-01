@@ -256,7 +256,7 @@ impl Render for TextView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = crate::theme::Palette::for_window(window);
         let s = cx.global::<LookSettings>();
-        // the bar's visibility and mode: Settings → Layout (DirectLook loads rfiles' settings
+        // the bar's visibility and mode: Settings → Layout (DirectLook loads TimFolders' settings
         // read-only, never writes them)
         let sb = cx.global::<crate::settings::Settings>();
         let bars = sb.show_scrollbar;

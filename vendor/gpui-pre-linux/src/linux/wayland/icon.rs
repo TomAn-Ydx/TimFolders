@@ -86,7 +86,7 @@ pub(crate) fn shm_file(pixels: &[u8]) -> Option<std::fs::File> {
     #[cfg(target_os = "linux")]
     {
         use std::os::fd::FromRawFd;
-        let name = b"rfiles-icon\0";
+        let name = b"timfolders-icon\0";
         let fd = unsafe {
             libc::memfd_create(name.as_ptr() as *const libc::c_char, libc::MFD_CLOEXEC)
         };
@@ -100,7 +100,7 @@ pub(crate) fn shm_file(pixels: &[u8]) -> Option<std::fs::File> {
     // Fallback (also for non-Linux BSDs): a temporary file, unlinked immediately.
     let serial = FILE_SERIAL.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!(
-        "rfiles-icon-{}-{serial}.argb",
+        "timfolders-icon-{}-{serial}.argb",
         std::process::id()
     ));
     let mut file = std::fs::OpenOptions::new()

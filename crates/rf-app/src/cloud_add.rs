@@ -196,7 +196,7 @@ struct Field {
     choice: usize,
 }
 
-/// The official logo of a provider rfiles has one baked in for — the services the sidebar
+/// The official logo of a provider timfolders has one baked in for — the services the sidebar
 /// and the cloud settings already wear — or `None` for the rest.
 fn brand_logo(name: &str, cx: &mut App) -> Option<std::sync::Arc<RenderImage>> {
     let brand = match name {
@@ -241,7 +241,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(display, size(px(560.), px(680.)), cx))),
         display_id: display,
         window_background: cx.global::<Settings>().backdrop.appearance(),
-        app_id: crate::sys::app_id("rfiles"),
+        app_id: crate::sys::app_id("timfolders"),
         // a modal window, like the cloud folder edit window: the OS blocks the window it
         // was launched from while this one is up, and lifts the block when it closes
         kind: WindowKind::Dialog,
@@ -342,7 +342,7 @@ pub struct AddView {
     mount_point: Option<PathBuf>,
     /// The chosen `--vfs-cache-mode` (an index into [`VFS`]); minimal by default.
     vfs: usize,
-    /// 0 = off, 1 = when rfiles starts, 2 = at system start (a systemd user service).
+    /// 0 = off, 1 = when timfolders starts, 2 = at system start (a systemd user service).
     auto: usize,
     // chrome
     error: Option<String>,
@@ -1317,7 +1317,7 @@ impl AddView {
     }
 
     /// The provider dropdown: the everyday services first, each wearing its official logo
-    /// when rfiles has one baked in, a fitting glyph for the everyday protocols, a cloud
+    /// when timfolders has one baked in, a fitting glyph for the everyday protocols, a cloud
     /// for the rest. The list searches itself (more than ten options get a search box).
     /// Picking a service lays out its fields on the page.
     fn provider_select(&mut self, cx: &mut Context<Self>, p: &Palette) -> AnyElement {
@@ -1541,7 +1541,7 @@ impl AddView {
         crate::select_box::select_box("cloud-add-vfs", p, shown, choices)
     }
 
-    /// The Auto mount dropdown: off, when rfiles starts, at system start. The line under
+    /// The Auto mount dropdown: off, when timfolders starts, at system start. The line under
     /// it (in [`body`]) says what the chosen one does.
     fn auto_select(&mut self, cx: &mut Context<Self>, p: &Palette) -> AnyElement {
         let weak = cx.entity().downgrade();
@@ -1972,9 +1972,9 @@ mod tests {
         // the picker's fallback walk
         let here = std::env::current_dir().unwrap();
         assert_eq!(super::nearest_existing(&here), Some(here.clone()));
-        assert_eq!(super::nearest_existing(Path::new("/nonexistent-rfiles-folder/a/b")), Some(Path::new("/").to_path_buf()));
+        assert_eq!(super::nearest_existing(Path::new("/nonexistent-timfolders-folder/a/b")), Some(Path::new("/").to_path_buf()));
         if let Some(home) = dirs::home_dir() {
-            let want = home.join("rfiles-does-not-exist-xyz/mount");
+            let want = home.join("timfolders-does-not-exist-xyz/mount");
             assert_eq!(super::nearest_existing(&want), Some(home));
         }
     }

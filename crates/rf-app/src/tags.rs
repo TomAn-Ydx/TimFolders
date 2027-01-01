@@ -1,4 +1,4 @@
-//! Tags as a GPUI global, persisted to %APPDATA%\rfiles\tags.json.
+//! Tags as a GPUI global, persisted to %APPDATA%\timfolders\tags.json.
 
 use std::path::PathBuf;
 

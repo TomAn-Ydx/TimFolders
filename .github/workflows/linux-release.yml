@@ -59,7 +59,7 @@ jobs:
               # the tag first (a draft release has none until it's published), then the
               # release as a draft: it's published once the packages are attached
               gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
-              gh release create "$tag" --draft --verify-tag --title "rfiles ${tag#v}" \
+              gh release create "$tag" --draft --verify-tag --title "TimFolders ${tag#v}" \
                 --notes-file packaging/linux/release-notes.md
               created=true
             fi
@@ -84,15 +84,15 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: rfiles-*
+          pattern: timfolders-*
           path: dist
           merge-multiple: true
       - name: The release
         if: needs.tag.outputs.created != 'true'
         run: |
           # a hand-pushed tag (or a run by hand): its release, if there isn't one yet
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "rfiles ${TAG#v}" --notes "rfiles $TAG."
-      # the public key to check the signature against (the one built into rfiles)
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "TimFolders ${TAG#v}" --notes "TimFolders $TAG."
+      # the public key to check the signature against (the one built into TimFolders)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.tag.outputs.tag }}
@@ -102,7 +102,7 @@ jobs:
       - name: Sign the checksums
         env:
           # Ed25519 private key (PEM); its public half is packaging/linux/release-key.pub.pem.
-          # rfiles' updater installs only files listed in a SHA256SUMS this key signed.
+          # TimFolders' updater installs only files listed in a SHA256SUMS this key signed.
           SIGNING_KEY: ${{ secrets.RFILES_SIGNING_KEY }}
         run: |
           [[ -n "$SIGNING_KEY" ]] || { echo "the RFILES_SIGNING_KEY secret is missing: not publishing unsigned packages" >&2; exit 1; }

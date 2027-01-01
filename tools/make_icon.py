@@ -1,8 +1,8 @@
-"""Builds crates/rf-app/assets/rustyfiles.ico (and rfiles.png) from the SVG logo.
+"""Builds crates/rf-app/assets/timfolders.ico (and timfolders.png) from the SVG logo.
 
-Every icon size is rendered from vector (no downscaling): rfiles.svg for 32 px and up,
-rfiles-small.svg (no glow / rim light, larger bolt) for 16–24 px, which is what the
-taskbar and Explorer show. Rendering uses headless Chrome or Edge (transparent background);
+Every icon size is rendered from vector (no downscaling): timfolders.svg for 32 px and up,
+timfolders-small.svg for 16–24 px, which is what the taskbar and Explorer show.
+Rendering uses headless Chrome or Edge (transparent background);
 packing uses Pillow. Usage: python tools/make_icon.py
 """
 import os
@@ -13,8 +13,8 @@ import tempfile
 from PIL import Image
 
 ASSETS = os.path.join(os.path.dirname(__file__), "..", "crates", "rf-app", "assets")
-BIG = os.path.join(ASSETS, "rfiles.svg")
-SMALL = os.path.join(ASSETS, "rfiles-small.svg")
+BIG = os.path.join(ASSETS, "timfolders.svg")
+SMALL = os.path.join(ASSETS, "timfolders-small.svg")
 SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 SMALL_MAX = 24
 
@@ -64,11 +64,11 @@ def main():
     try:
         images = [render(SMALL if s <= SMALL_MAX else BIG, s, work, exe) for s in SIZES]
         biggest = images[-1]
-        out = os.path.join(ASSETS, "rustyfiles.ico")
+        out = os.path.join(ASSETS, "timfolders.ico")
         # each size is its own rendering (Pillow keeps appended images whose size matches)
         # plain BMP frames: every Windows API and tool reads them (some choke on PNG frames)
         biggest.save(out, sizes=[(s, s) for s in SIZES], append_images=images[:-1], bitmap_format="bmp")
-        biggest.save(os.path.join(ASSETS, "rfiles.png"))
+        biggest.save(os.path.join(ASSETS, "timfolders.png"))
         print("wrote", os.path.abspath(out))
     finally:
         shutil.rmtree(work, ignore_errors=True)

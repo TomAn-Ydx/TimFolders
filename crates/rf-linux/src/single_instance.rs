@@ -6,7 +6,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// Socket path for an app of the bundle (rfiles and DirectLook are separate groups).
+/// Socket path for an app of the bundle (TimFolders and DirectLook are separate groups).
 fn socket_for(app: &str) -> PathBuf {
     let suffix = match std::env::var_os("RFILES_CONFIG_DIR") {
         Some(dir) => {
@@ -18,7 +18,7 @@ fn socket_for(app: &str) -> PathBuf {
         None => String::new(),
     };
     // without XDG_RUNTIME_DIR, a folder only you can enter (never the shared /tmp, where
-    // another user could take the name first and receive the paths sent to rfiles)
+    // another user could take the name first and receive the paths sent to TimFolders)
     let dir = dirs::runtime_dir()
         .or_else(|| crate::private_tmp::root_dir().ok())
         .unwrap_or_else(crate::private_tmp::root);
@@ -49,7 +49,7 @@ static BOUND: Mutex<Vec<(String, UnixListener)>> = Mutex::new(Vec::new());
 
 /// Decides the role. `message` is sent to the primary when one exists ("" = just focus a new window/tab).
 pub fn acquire(message: &str) -> Role {
-    acquire_app("rfiles", message)
+    acquire_app("timfolders", message)
 }
 
 /// [`acquire`] for another application of the bundle (e.g. "directlook").
@@ -72,12 +72,12 @@ pub fn acquire_app(app: &str, message: &str) -> Role {
     }
 }
 
-/// Takes the rfiles socket only when no instance is running: `Some(guard)` to keep
+/// Takes the TimFolders socket only when no instance is running: `Some(guard)` to keep
 /// (and `serve` on), `None` when one already holds it. For launches that open their
 /// own window anyway (the multi-instance setting) but should still leave a target
-/// for the quick search and DirectLook when they are the only rfiles up.
+/// for the quick search and DirectLook when they are the only TimFolders up.
 pub fn bind_if_free() -> Option<InstanceGuard> {
-    let path = socket_for("rfiles");
+    let path = socket_for("timfolders");
     // A connection that succeeds means an instance is running and serving: leave it
     // alone — and send it nothing, an empty message would open a Home tab there.
     if UnixStream::connect(&path).is_ok() {
@@ -87,7 +87,7 @@ pub fn bind_if_free() -> Option<InstanceGuard> {
     let _ = std::fs::remove_file(&path);
     match UnixListener::bind(&path) {
         Ok(l) => {
-            BOUND.lock().unwrap().push(("rfiles".to_string(), l));
+            BOUND.lock().unwrap().push(("timfolders".to_string(), l));
             Some(InstanceGuard(Some(path)))
         }
         // taken between the probe and the bind: run without the socket, like a
@@ -114,7 +114,7 @@ fn send(path: &std::path::Path, message: &str) -> bool {
 
 /// Serves the socket on a background thread; each received line is passed to `on_message`.
 pub fn serve(on_message: impl Fn(String) + Send + Sync + 'static) {
-    serve_app("rfiles", on_message)
+    serve_app("timfolders", on_message)
 }
 
 /// [`serve`] for another application of the bundle.

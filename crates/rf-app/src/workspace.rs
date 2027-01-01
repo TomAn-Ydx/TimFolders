@@ -336,7 +336,7 @@ pub fn any_main_window(cx: &App) -> bool {
 }
 
 /// A second launch's message that asks for a file to be shown selected in its folder
-/// (`rfiles /select,<file>`, like Explorer).
+/// (`timfolders /select,<file>`, like Explorer).
 pub const SELECT_PREFIX: &str = "\u{1}select:";
 
 /// The launcher's "New window" action (the desktop entry's `--new-window`).
@@ -438,7 +438,7 @@ fn session_text(loc: &Location) -> String {
         Location::Search { root, .. } => root.to_string_lossy().into_owned(),
         Location::RecycleBin => "shell:RecycleBinFolder".into(),
         // (a Settings tab came back as Home after a restart)
-        Location::Settings => "rfiles:settings".into(),
+        Location::Settings => "timfolders:settings".into(),
         _ => String::new(),
     }
 }
@@ -1661,7 +1661,7 @@ impl Workspace {
     fn crumb_menu(&mut self, dir: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let is_drives = dir.is_none();
         // Settings → Appearance → "Desktop icons": the subfolders carry their own desktop picture
-        // in the list — the same pictures the file list draws; off: rfiles' folder symbol.
+        // in the list — the same pictures the file list draws; off: TimFolders' folder symbol.
         let themed = cx.global::<crate::settings::Settings>().desktop_icons;
         // List on a worker (can stall on network/optical drives); the shell thread only shows the menu.
         let listing = cx.background_spawn(async move {
@@ -1879,7 +1879,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Opens or closes Quick jump (Ctrl+G): the folders open in rfiles' windows, the pinned and recent folders, and the file
+    /// Opens or closes Quick jump (Ctrl+G): the folders open in TimFolders' windows, the pinned and recent folders, and the file
     /// index's folders and files.
     pub(crate) fn toggle_quick_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::quick_jump::{Entry, Origin, QuickJump, QuickJumpEvent};
@@ -2443,7 +2443,7 @@ impl Workspace {
         }
         
         // Settings → Appearance → "Desktop icons": the rows carry the folder's own desktop
-        // picture, the same the file list draws; rfiles' glyph stands in while it loads and
+        // picture, the same the file list draws; TimFolders' glyph stands in while it loads and
         // whenever the setting is off.
         let themed = cx.global::<crate::settings::Settings>().desktop_icons;
         let mut rows: Vec<Stateful<Div>> = Vec::new();
@@ -2919,7 +2919,7 @@ impl Workspace {
             let pinned = tab.pinned;
             // the user's own name replaces the folder's name in the tab
             let custom = tab.name.clone();
-            // a cloud folder's own tab wears the service: its official logo where rfiles
+            // a cloud folder's own tab wears the service: its official logo where TimFolders
             // has one baked in, the service's name as the label — the sidebar's row does
             // the same; an ordinary folder's tab keeps its own name and picture
             let service = v.location().path().and_then(|p| crate::cloud::tab_service(cx, p));
@@ -4326,7 +4326,7 @@ impl Workspace {
         let leading: AnyElement = match folder {
             Some(dir) => {
                 // Settings → Appearance → "Desktop icons": the desktop's own picture for the
-                // folder; rfiles' glyph stands in while it loads, and whenever the setting is
+                // folder; TimFolders' glyph stands in while it loads, and whenever the setting is
                 // off. A cloud folder wears its service's logo, as its tab and the sidebar's
                 // row do.
                 let names = self.active_tab().read(cx).theme_icon_names();
@@ -4687,7 +4687,7 @@ impl Workspace {
             && crate::about::update_waiting();
         let dot_ring = p.sidebar_bg;
         // Settings → Appearance → "Desktop icons in the side panel": the desktop's own picture
-        // for the place; rfiles' glyph stands in while it loads, and whenever the setting is off
+        // for the place; TimFolders' glyph stands in while it loads, and whenever the setting is off
         let size = if rail { 18. } else { 16. };
         let side_icons = cx.global::<crate::settings::Settings>().sidebar_desktop_icons;
         let mut icon_el: AnyElement = Icon::new(icon).size(px(size)).text_color(icon_color).into_any_element();
@@ -5124,7 +5124,7 @@ impl Workspace {
                 let tip: SharedString = dir.to_string_lossy().into_owned().into();
                 // no desktop theme names here the way a pin carries them (resolved at load, and
                 // reading .directory files per frame is what the pins avoid), so recents keep
-                // rfiles' folder glyph while the sidebar icons setting is on
+                // TimFolders' folder glyph while the sidebar icons setting is on
                 let item = self.sidebar_item(("sb-recent", i).into(), L::Folder, None, p.accent, rf_core::history::display_name(&dir), loc, active, None, p, cx);
                 recent_els.push(
                     div()
@@ -5352,7 +5352,7 @@ impl Workspace {
         let settings = self.sidebar_item(
             "sb-settings".into(),
             L::Settings,
-            // rfiles' own gear, as the Settings tab's and the window icon's are
+            // TimFolders' own gear, as the Settings tab's and the window icon's are
             None,
             p.text_secondary,
             t!("Settings").into(),
@@ -5560,7 +5560,7 @@ impl Workspace {
                     .children(ide_button)
                     // a newer release (or one installed, waiting for a restart): to Settings → About
                     .children(match crate::about::update_state() {
-                        crate::about::UpdateState::Available(r) => Some(format!("rfiles {} available", r.version)),
+                        crate::about::UpdateState::Available(r) => Some(format!("TimFolders {} available", r.version)),
                         crate::about::UpdateState::Installed(_) => Some("Restart to update".to_string()),
                         _ => None,
                     }
@@ -6314,7 +6314,7 @@ impl Render for Workspace {
         });
         let status = self.render_statusbar(&p, window, cx);
         // Taskbar title is the active folder's own name: the window manager already labels the
-        // app (its .desktop entry / app id), so spelling "rfiles" out again only eats title room.
+        // app (its .desktop entry / app id), so spelling "TimFolders" out again only eats title room.
         let title = self.active_tab().read(cx).title(cx);
         if title != self.last_title {
             window.set_window_title(&title);

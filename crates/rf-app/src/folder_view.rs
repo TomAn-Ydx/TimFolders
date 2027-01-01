@@ -1066,7 +1066,7 @@ impl FolderView {
     pub fn theme_icon(&self) -> &'static [&'static str] {
         match self.location() {
             Location::Home => &["user-home", "folder"],
-            // Settings keeps rfiles' own gear, however the desktop is dressed: no themed
+            // Settings keeps TimFolders' own gear, however the desktop is dressed: no themed
             // picture, on the tab, the sidebar and the window icon alike
             Location::Settings => &[],
             Location::RecycleBin => &["user-trash", "user-trash-full"],
@@ -6780,7 +6780,7 @@ impl FolderView {
                     .cursor_pointer()
                     .child(
                         // the desktop's picture when Settings → Appearance → "Desktop icons in
-                        // Overview" is on; rfiles' symbol until it arrives, or when it is off
+                        // Overview" is on; TimFolders' symbol until it arrives, or when it is off
                         self.overview_entry_icon(&parent_dir, &e, 16., cx)
                             .unwrap_or_else(|| Icon::new(icons::icon_for(cat)).size(px(16.)).text_color(theme::kind_color(cat, p.dark)).into_any_element()),
                     )

@@ -1,8 +1,6 @@
 //! This build's version, and updates from GitHub Releases (Settings → About): a check soon
 //! after start and once a day (unless turned off), and on request; the install of a newer
 //! release in the same form this copy came in (see `rf_linux::update`), then a restart.
-//! Update checking is disabled (see `ENABLED`), so some of this stays unused.
-#![allow(dead_code)]
 
 /// "0.7.0 · b241ace · 11/11/2026 21:50": the version, the commit and when it was built.
 pub fn version_full() -> String {
@@ -16,9 +14,9 @@ pub fn version() -> String {
     env!("RFILES_VERSION").to_string()
 }
 
-/// Update checks and installations are disabled in this build: the About controls are
-/// shown disabled and no check runs in the background.
-pub const ENABLED: bool = false;
+/// Update checks and installations are on: the About controls are live and a check runs in
+/// the background while "Check for updates automatically" is on.
+pub const ENABLED: bool = true;
 
 // ---------------------------------------------------------------- updates
 
@@ -208,7 +206,7 @@ fn restart_now(cx: &mut gpui_kit::App) {
             ])
             .spawn(),
         None => {
-            let exe = EXE.get().cloned().flatten().or_else(|| std::env::current_exe().ok()).unwrap_or_else(|| "rfiles".into());
+            let exe = EXE.get().cloned().flatten().or_else(|| std::env::current_exe().ok()).unwrap_or_else(|| "timfolders".into());
             // the package may have moved the old file aside: run the path, not the inode
             let exe = exe.to_string_lossy().trim_end_matches(" (deleted)").to_string();
             std::process::Command::new("sh")

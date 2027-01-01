@@ -1,5 +1,5 @@
 //! The user's own context-menu actions, in the formats other file managers already use, so
-//! actions installed for them show in rfiles too:
+//! actions installed for them show in timfolders too:
 //!
 //! * Dolphin's service menus: `.desktop` files in `kio/servicemenus/` (KDE 6) and
 //!   `kservices5/ServiceMenus/` (KDE 5) under every data dir, the user's own winning by file
@@ -10,7 +10,7 @@
 //! * Nautilus scripts: executable files in `~/.local/share/nautilus/scripts`, run with the
 //!   selected files as arguments (and in `NAUTILUS_SCRIPT_SELECTED_FILE_PATHS`).
 //!
-//! Read on every menu (they're small, and an action added while rfiles runs shows at once);
+//! Read on every menu (they're small, and an action added while timfolders runs shows at once);
 //! call off the UI thread.
 
 use std::collections::HashMap;
@@ -242,7 +242,7 @@ pub fn run(action: &Action, files: &[PathBuf]) -> anyhow::Result<()> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The user's own actions, made in Settings: service menus named `rfiles-*.desktop` in the
+// The user's own actions, made in Settings: service menus named `timfolders-*.desktop` in the
 // user's `kio/servicemenus`, so Dolphin offers them too.
 // ---------------------------------------------------------------------------------------------
 
@@ -290,7 +290,7 @@ impl Count {
     pub const ALL: [Count; 3] = [Count::Any, Count::One, Count::Two];
 }
 
-/// An action made in rfiles' Settings.
+/// An action made in timfolders' Settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnAction {
     pub file: PathBuf,
@@ -306,13 +306,13 @@ pub fn user_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("kio/servicemenus"))
 }
 
-/// The actions made in rfiles (`rfiles-*.desktop`) in `dir`, by name.
+/// The actions made in timfolders (`timfolders-*.desktop`) in `dir`, by name.
 pub fn own_actions(dir: &Path) -> Vec<OwnAction> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<OwnAction> = rd
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("rfiles-")) && p.extension().is_some_and(|x| x == "desktop"))
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("timfolders-")) && p.extension().is_some_and(|x| x == "desktop"))
         .filter_map(|file| {
             let g = groups(&std::fs::read_to_string(&file).ok()?);
             let e = g.get("Desktop Entry")?;
@@ -343,7 +343,7 @@ pub fn save_action(dir: &Path, existing: Option<&Path>, name: &str, command: &st
         None => {
             let slug: String = name.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect::<String>().split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
             let slug = if slug.is_empty() { "action".to_string() } else { slug };
-            crate::fileops::unique_name(dir, &format!("rfiles-{slug}"), ".desktop")
+            crate::fileops::unique_name(dir, &format!("timfolders-{slug}"), ".desktop")
         }
     };
     let counts = match count {
@@ -400,7 +400,7 @@ mod tests {
         assert!(parse("[Desktop Entry]\nX-KDE-Protocols=smb\nActions=a\n[Desktop Action a]\nName=A\nExec=sh\n").is_none());
         assert!(parse("[Desktop Entry]\nHidden=true\nActions=a\n[Desktop Action a]\nName=A\nExec=sh\n").is_none());
         assert!(parse("[Desktop Entry]\nActions=a;b\n[Desktop Action a]\nName=A\n").is_none());
-        assert!(parse("[Desktop Entry]\nActions=a\n[Desktop Action a]\nName=A\nExec=rfiles-no-such-program %f\n").is_none(), "not installed");
+        assert!(parse("[Desktop Entry]\nActions=a\n[Desktop Action a]\nName=A\nExec=timfolders-no-such-program %f\n").is_none(), "not installed");
         assert!(exec_installed("env LANG=C sh -c true") && !exec_installed("env X=1"));
     }
 
@@ -409,9 +409,9 @@ mod tests {
         let d = std::env::temp_dir().join(format!("rf-own-actions-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let f = save_action(&d, None, "Compare with Meld!", "sh -c 'meld \"$1\" \"$2\"' x %F", Applies::Files, Count::Two).unwrap();
-        assert_eq!(f, d.join("rfiles-compare-with-meld.desktop"));
+        assert_eq!(f, d.join("timfolders-compare-with-meld.desktop"));
         let again = save_action(&d, None, "Compare with Meld!", "sh %F", Applies::All, Count::Any).unwrap();
-        assert_eq!(again, d.join("rfiles-compare-with-meld (2).desktop"), "a second one doesn't overwrite");
+        assert_eq!(again, d.join("timfolders-compare-with-meld (2).desktop"), "a second one doesn't overwrite");
         let mine = own_actions(&d);
         assert_eq!(mine.len(), 2);
         assert_eq!(mine[0].name, "Compare with Meld!");

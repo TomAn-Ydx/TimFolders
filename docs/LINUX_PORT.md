@@ -4,9 +4,10 @@
 > **History.** This is the log of porting [rustyfiles](https://github.com/gelenmedya/rustyfiles)
 > to Linux, from 2026-11-08 to 2026-11-11. The port then stopped following rustyfiles (the
 > last merge was its 0.6.0, upstream's work having become Windows features) and was renamed
-> **rfiles**: the repository is `benjaminfenech/rfiles`, detached from the fork network. The
-> log below keeps the old name, commands and sync steps as they were. What changed with the
-> rename is under [The rename to rfiles](#the-rename-to-rfiles) at the end.
+> **rfiles**, detached from the fork network; on 2027-01-01 it was renamed again, to
+> **TimFolders** (`TomAn-Ydx/TimFolders`). The log below keeps the old names, commands and
+> sync steps as they were. What changed with the renames is under
+> [The rename to rfiles](#the-rename-to-rfiles) at the end.
 
 Status: **Phase 0 done** (2026-11-08): the workspace builds and its tests pass on Linux, and
 `cargo run -p rf-app --bin rustyfiles` opens the window and browses folders. Phases 1–3 are

@@ -31,7 +31,7 @@ pub fn open(device: PathBuf, name: String, total: u64, window: &mut Window, cx: 
     if fss.is_empty() {
         prompt::show(
             t!("No format tool installed"),
-            Some(t!("rfiles formats with a mkfs tool per file system: dosfstools (FAT32), ntfs-3g (NTFS), exfatprogs (exFAT), btrfs-progs (Btrfs). Install one and try again.").to_string()),
+            Some(t!("TimFolders formats with a mkfs tool per file system: dosfstools (FAT32), ntfs-3g (NTFS), exfatprogs (exFAT), btrfs-progs (Btrfs). Install one and try again.").to_string()),
             None,
             vec![prompt::Button::cancel()],
             window,

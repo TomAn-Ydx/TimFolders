@@ -26,7 +26,7 @@ pub fn open(name: &str, window: &mut Window, cx: &mut App) {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(display, size(px(520.), px(430.)), cx))),
         display_id: display,
         window_background: cx.global::<crate::settings::Settings>().backdrop.appearance(),
-        app_id: crate::sys::app_id("rfiles"),
+        app_id: crate::sys::app_id("timfolders"),
         // a modal window, like the icon picker and Properties: the OS blocks the window it
         // was launched from while this one is up, and lifts the block when it closes
         kind: WindowKind::Dialog,
@@ -45,7 +45,7 @@ pub struct EditView {
     folder: CloudFolder,
     /// The chosen `--vfs-cache-mode` (an index into [`VFS`]).
     vfs: usize,
-    /// The chosen auto mount: 0 = off, 1 = when rfiles starts, 2 = at system start
+    /// The chosen auto mount: 0 = off, 1 = when TimFolders starts, 2 = at system start
     /// (a systemd user service). The two "on" choices stay exclusive.
     auto: usize,
     /// "Show in the sidebar".
@@ -60,8 +60,8 @@ pub(crate) fn auto_choices() -> [(&'static str, &'static str); 3] {
     // the strings go through t!() at draw time; these are the keys
     [
         ("Off", "The folder mounts only when you ask — from the cloud page or the sidebar."),
-        ("When rfiles starts", "rfiles mounts it in the background each time rfiles starts."),
-        ("At system start", "A systemd user service mounts it at login, whether rfiles runs or not."),
+        ("When TimFolders starts", "TimFolders mounts it in the background each time TimFolders starts."),
+        ("At system start", "A systemd user service mounts it at login, whether TimFolders runs or not."),
     ]
 }
 
@@ -134,7 +134,7 @@ impl EditView {
         crate::select_box::select_box("cloud-edit-vfs", p, shown, choices)
     }
 
-    /// The Auto mount dropdown: off, when rfiles starts, at system start — each option
+    /// The Auto mount dropdown: off, when TimFolders starts, at system start — each option
     /// carrying its line in a tooltip, the chosen one's line under the field.
     fn auto_select(&mut self, cx: &mut Context<Self>, p: &Palette) -> AnyElement {
         let weak = cx.entity().downgrade();
@@ -258,7 +258,7 @@ impl Render for EditView {
             .child(self.vfs_select(cx, &p))
             .child(div().text_xs().text_color(p.text_secondary).child(vfs_help(VFS[self.vfs])));
 
-        // when the folder mounts by itself: nothing, with rfiles, or at system start
+        // when the folder mounts by itself: nothing, with TimFolders, or at system start
         // through a systemd user service
         let auto_row = v_flex()
             .gap_1()

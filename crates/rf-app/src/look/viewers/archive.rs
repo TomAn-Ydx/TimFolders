@@ -1,5 +1,5 @@
 //! Arşiv görüntüleyici: içeriği ağaç olarak (klasörler açılır/kapanır), özet satırı
-//! ("ZIP arşivi, N klasör ve M dosya"), sıkıştırılmış/açılmış boyut; "rfiles'ta aç" Diğer'de.
+//! ("ZIP arşivi, N klasör ve M dosya"), sıkıştırılmış/açılmış boyut; "TimFolders'ta aç" Diğer'de.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -44,13 +44,13 @@ impl Viewer for ArchiveViewer {
         self.view.as_ref().map_or_else(|| div().into_any_element(), |v| v.clone().into_any_element())
     }
     fn more_menu(&self) -> Vec<MoreItem> {
-        // DirectLook ayrı süreç: çıkarma rfiles'ın işlem merkezinde yapılır, arşiv oraya gönderilir.
+        // DirectLook ayrı süreç: çıkarma TimFolders'ın işlem merkezinde yapılır, arşiv oraya gönderilir.
         let path = self.path.clone();
         vec![MoreItem {
-            label: t!("Open in rfiles").into(),
+            label: t!("Open in TimFolders").into(),
             action: Rc::new(move |_, cx: &mut App| {
                 crate::look::LookManager::close(cx);
-                open_in_rfiles(path.clone());
+                open_in_timfolders(path.clone());
             }),
         }]
     }
@@ -59,9 +59,9 @@ impl Viewer for ArchiveViewer {
     }
 }
 
-/// rfiles'a gidecek ileti ve (çalışmıyorsa) başlatma argümanı: klasör gibi gezilebilen arşiv
+/// TimFolders'a gidecek ileti ve (çalışmıyorsa) başlatma argümanı: klasör gibi gezilebilen arşiv
 /// kendisi açılır, ötekiler (.gz gibi) klasöründe seçili gösterilir.
-pub fn rfiles_launch(path: &Path) -> (String, String) {
+pub fn timfolders_launch(path: &Path) -> (String, String) {
     let p = path.display().to_string();
     if crate::archive_view::is_browsable(path) {
         (p.clone(), p)
@@ -70,21 +70,21 @@ pub fn rfiles_launch(path: &Path) -> (String, String) {
     }
 }
 
-fn open_in_rfiles(path: PathBuf) {
+fn open_in_timfolders(path: PathBuf) {
     std::thread::spawn(move || {
-        let (msg, arg) = rfiles_launch(&path);
+        let (msg, arg) = timfolders_launch(&path);
         rf_linux::look::win::allow_any_foreground();
-        if rf_linux::single_instance::send_to("rfiles", &msg) {
+        if rf_linux::single_instance::send_to("timfolders", &msg) {
             return;
         }
-        let exe = std::env::current_exe().map(|e| e.with_file_name(format!("rfiles{}", std::env::consts::EXE_SUFFIX)));
+        let exe = std::env::current_exe().map(|e| e.with_file_name(format!("timfolders{}", std::env::consts::EXE_SUFFIX)));
         match exe {
             Ok(exe) if exe.exists() => {
                 if let Err(e) = std::process::Command::new(exe).arg(arg).spawn() {
-                    log::warn!("couldn't start rfiles: {e}");
+                    log::warn!("couldn't start TimFolders: {e}");
                 }
             }
-            _ => log::warn!("rfiles.exe not found"),
+            _ => log::warn!("timfolders.exe not found"),
         }
     });
 }

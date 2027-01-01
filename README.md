@@ -1,3 +1,69 @@
+# TimFolders
+
+A fast file manager for Linux: tabs, dual panes, a column view, DirectLook previews (images,
+PDFs, video, text, archives), archives as folders, tags, git status, network locations and
+removable drives.
+
+TimFolders continues [rfiles](https://github.com/benjaminfenech/rfiles), which began as the
+Linux port of [rustyfiles](https://github.com/gelenmedya/rustyfiles) by Özer Güzel. An install
+under an older name keeps its settings and folder history: on first run TimFolders copies them
+into `~/.config/timfolders` and `~/.local/share/timfolders`.
+
+## Install
+
+### Debian 12+, Ubuntu 22.04+ and other .deb systems
+
+```sh
+wget https://github.com/TomAn-Ydx/TimFolders/releases/download/v0.1.0/timfolders_0.1.0-1_amd64.deb
+sudo apt install ./timfolders_0.1.0-1_amd64.deb
+```
+
+On ARM machines use the `_arm64.deb` file instead.
+
+### Fedora, openSUSE and other .rpm systems
+
+```sh
+wget https://github.com/TomAn-Ydx/TimFolders/releases/download/v0.1.0/timfolders-0.1.0-1.x86_64.rpm
+sudo dnf install ./timfolders-0.1.0-1.x86_64.rpm      # Fedora
+sudo zypper install ./timfolders-0.1.0-1.x86_64.rpm   # openSUSE
+```
+
+On ARM machines use the `.aarch64.rpm` file instead.
+
+### Arch, CachyOS, Manjaro and other Arch systems
+
+The Arch package carries the commit in its name (`timfolders-git-0.1.0.r…g…-x86_64.pkg.tar.zst`):
+take the newest one from the [release page](https://github.com/TomAn-Ydx/TimFolders/releases) and
+
+```sh
+sudo pacman -U ./timfolders-git-*.pkg.tar.zst
+```
+
+### Any distribution (Flatpak)
+
+```sh
+wget https://github.com/TomAn-Ydx/TimFolders/releases/download/v0.1.0/timfolders-0.1.0-x86_64.flatpak
+flatpak install --user ./timfolders-0.1.0-x86_64.flatpak
+```
+
+On ARM machines use the `.aarch64.flatpak` file instead.
+
+### From source
+
+```sh
+cargo build --release -p rf-app --bins
+```
+
+which builds the two binaries, `timfolders` and `directlook`.
+
+## Optional extras
+
+Previews and drives work without extras, but these add to them: poppler (PDFs), libavif and
+libheif tools (AVIF, HEIC images), LibRaw (camera RAW), FFmpeg (older video formats), udisks2
+(mounting and ejecting drives), kio-fuse or gvfs (network locations), git (git status).
+`packaging/arch/PKGBUILD` and `packaging/linux/nfpm.yaml` list the package names per
+distribution.
+
 ## Release notes
 
 Updates on top of upstream **v0.14.3** (merge base `18b54b3`, 2026-12-07),
@@ -52,7 +118,7 @@ v0.17.0 merges are recorded below. Everything below describes the state of
   root or a single file, otherwise in a folder named after it). Password
   prompts, the Status Center's progress and cancel work as with the
   right-click menu.
-- A second launch of rfiles can open its own window instead of focusing the
+- A second launch of TimFolders can open its own window instead of focusing the
   first (setting).
 
 ### Toolbar, layout and Settings → Toolbars
@@ -78,7 +144,7 @@ v0.17.0 merges are recorded below. Everything below describes the state of
   Cancel (or the close button) returns without changing anything.
 - **The taskbar icon follows the folder**: Plasma and friends show a grouped
   window's launcher icon instead of the window's own, hiding the per-folder
-  picture rfiles paints as it navigates; the main window now carries an app
+  picture TimFolders paints as it navigates; the main window now carries an app
   id no desktop file claims, so the taskbar wears the folder's icon. (Flatpak
   keeps its own id — the sandbox requires it.)
 - **The address bar opens pasted files**: paste a file's path or a copied
@@ -178,7 +244,7 @@ v0.17.0 merges are recorded below. Everything below describes the state of
   sub-options — the side panel and **Overview**. With "Desktop icons in
   Overview" on, the Overview's Home card, pinned folders, drives, network
   shares and recent files carry the desktop's own pictures (the same pipeline
-  the file list uses, with its caching); rfiles' glyphs stand in while an icon
+  the file list uses, with its caching); TimFolders' glyphs stand in while an icon
   loads or when the setting is off.
 - **A folder's own picture now carries into its tab and the window icon**: a
   folder that customized its icon (its `.directory` entry, the freedesktop way)
@@ -310,7 +376,7 @@ v0.17.0 merges are recorded below. Everything below describes the state of
   it, and per-column widths in the Columns view: drag a column's right edge,
   double-click to fit, the width defaulting to the Size slider's.
 - Upstream **v0.17.0 is merged into this branch** (merge commit
-  `359cac4`): `rfiles convert <files…> --to <format>` from a terminal,
+  `359cac4`): `timfolders convert <files…> --to <format>` from a terminal,
   convert dialogs that remember their settings ("Remember these settings"),
   the ICO dialog offering only icon sizes, a switch to open the rename box of
   a new item (on by default), F5 keeping selection and scroll place, a
@@ -324,10 +390,10 @@ v0.17.0 merges are recorded below. Everything below describes the state of
 ## Thanks
 
 To Özer Güzel and everyone behind [rustyfiles](https://github.com/gelenmedya/rustyfiles),
-which rfiles grew out of. rustyfiles credits [Files](https://github.com/files-community/Files),
+which TimFolders grew out of. rustyfiles credits [Files](https://github.com/files-community/Files),
 [GPUI](https://gpui.rs) and [Zed](https://github.com/zed-industries/zed),
 [gpui-kit](https://github.com/longbridge/gpui-kit), [QuickLook](https://github.com/QL-Win/QuickLook),
-UnRAR's source, and many crates. On Linux, rfiles also uses
+UnRAR's source, and many crates. On Linux, TimFolders also uses
 [ksni](https://github.com/iovxw/ksni), [ashpd](https://github.com/bilelmoussaoui/ashpd),
 [zbus](https://github.com/dbus2/zbus), [notify](https://github.com/notify-rs/notify),
 [jxl-oxide](https://github.com/tirr-c/jxl-oxide), poppler, libavif, libheif, FFmpeg, UDisks2,
@@ -335,4 +401,4 @@ kio-fuse and GVfs.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The file keeps rustyfiles' copyright notice next to rfiles' own.
+MIT, see [LICENSE](LICENSE). The file keeps rustyfiles' copyright notice next to TimFolders' own.

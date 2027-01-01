@@ -1067,11 +1067,11 @@ mod tc_key_tests {
     #[test]
     fn only_the_bare_keys_are_total_commanders() {
         let k = |s: &'static str| tc_key(&Keystroke::parse(s).unwrap()).map(|a| a.name().to_string());
-        assert_eq!(k("f5"), Some(String::from("rfiles::TcCopy")));
-        assert_eq!(k("f6"), Some(String::from("rfiles::TcMove")));
-        assert_eq!(k("f7"), Some(String::from("rfiles::TcNewFolder")));
-        assert_eq!(k("f8"), Some(String::from("rfiles::TcDelete")));
-        assert_eq!(k("insert"), Some(String::from("rfiles::TcMark")));
+        assert_eq!(k("f5"), Some(String::from("timfolders::TcCopy")));
+        assert_eq!(k("f6"), Some(String::from("timfolders::TcMove")));
+        assert_eq!(k("f7"), Some(String::from("timfolders::TcNewFolder")));
+        assert_eq!(k("f8"), Some(String::from("timfolders::TcDelete")));
+        assert_eq!(k("insert"), Some(String::from("timfolders::TcMark")));
         // the chords keep their own bindings: Shift+F5, Ctrl+Insert's copy, Shift+Insert's paste
         assert_eq!(k("shift-f5"), None);
         assert_eq!(k("ctrl-insert"), None);

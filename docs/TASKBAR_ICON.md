@@ -6,7 +6,7 @@ taskbar showed the application icon instead of the folder's picture.
 
 ## What the feature sends
 
-rfiles repaints its window icon as it navigates: the current folder's picture,
+timfolders repaints its window icon as it navigates: the current folder's picture,
 rendered into six square premultiplied RGBA buffers (32/64/128 logical px at 1x
 and 2x) plus the icon-theme name of that picture. Two transports exist:
 
@@ -41,18 +41,18 @@ four ways on the same build:
 
 | Launch | argv[0] | resolved exe | Taskbar icon |
 |---|---|---|---|
-| real binary, XWayland | `…/rfiles` | `…/rfiles` | folder |
-| real binary, native Wayland | `…/rfiles` | `…/rfiles` | **app** |
+| real binary, XWayland | `…/timfolders` | `…/timfolders` | folder |
+| real binary, native Wayland | `…/timfolders` | `…/timfolders` | **app** |
 | renamed copy, native Wayland | `rf-probe` | `rf-probe` | folder |
-| symlink, native Wayland | `rf` | `…/rfiles` | **app** |
+| symlink, native Wayland | `rf` | `…/timfolders` | **app** |
 
 Read together: the matcher is not the command line and not argv[0] — it is the
 **resolved executable name** (`/proc/<pid>/exe`). XWayland escapes it because
 the pid Plasma sees for an XWayland client is not the app's own, so no desktop
 file matches and `_NET_WM_ICON` shows through. On native Wayland the app's own
-pid is matched, its basename `rfiles` equals the `Exec=` token of
-`rfiles.desktop`, and the app icon wins over the toplevel icon the protocol
-carried — which is why the unmatched `app_id` ("rfiles-main") never helped here.
+pid is matched, its basename `timfolders` equals the `Exec=` token of
+`timfolders.desktop`, and the app icon wins over the toplevel icon the protocol
+carried — which is why the unmatched `app_id` ("timfolders-main") never helped here.
 `taskmanagerrulesrc`'s `Settings/ManualOnly` was also tried (rule set, plasmashell
 restarted): no effect on 6.8.4, it gates a different layer, and was reverted.
 
@@ -69,30 +69,30 @@ same inode under a name that matches no desktop file:
 
 ```sh
 #!/bin/bash
-# rfiles launcher for native Wayland sessions.
+# timfolders launcher for native Wayland sessions.
 #
 # Plasma's task manager ties a window to a .desktop file by the resolved
-# executable name of the client process; a binary named "rfiles" matches
-# rfiles.desktop, and the taskbar then shows the application icon instead of
-# the per-folder icon rfiles sends over xdg_toplevel_icon. Launching through
+# executable name of the client process; a binary named "timfolders" matches
+# timfolders.desktop, and the taskbar then shows the application icon instead of
+# the per-folder icon timfolders sends over xdg_toplevel_icon. Launching through
 # a hardlink named ".rf-native" keeps the same inode under a name that does
 # not match, so the taskbar wears the folder icon.
 #
 # Pinning needs a valid launcher URL too. The task manager derives it from
 # the process metadata: normally an executable path, which KService cannot
 # launch after the window closes. We point argv[0] at the icon-less metadata
-# desktop file below. Its basename matches the real rfiles-dev.desktop in
+# desktop file below. Its basename matches the real timfolders-dev.desktop in
 # ~/.local/share/applications, so Plasma resolves the window's LauncherUrl to
-# applications:rfiles-dev.desktop (a real, launchable entry), while the
+# applications:timfolders-dev.desktop (a real, launchable entry), while the
 # window itself gets no application icon and therefore keeps the folder
-# picture. The real entry supplies the rfiles icon and Exec line for the
+# picture. The real entry supplies the timfolders icon and Exec line for the
 # pinned launcher once the window is closed.
 #
-# cargo replaces target/debug/rfiles with a new inode on every build, so
+# cargo replaces target/debug/timfolders with a new inode on every build, so
 # re-link whenever the two inodes differ.
-SRC=/home/tim/code/rfiles/target/debug/rfiles
+SRC=/home/tim/code/timfolders/target/debug/timfolders
 LINK="$HOME/.bin/.rf-native"
-META="$HOME/.bin/.rf-meta/rfiles-dev.desktop"
+META="$HOME/.bin/.rf-meta/timfolders-dev.desktop"
 if [ ! -e "$LINK" ] || [ "$(stat -c %i "$SRC" 2>/dev/null)" != "$(stat -c %i "$LINK" 2>/dev/null)" ]; then
 	ln -f "$SRC" "$LINK" || exit 1
 fi
@@ -100,13 +100,13 @@ if [ ! -x "$META" ]; then
 	echo "rf: missing executable metadata desktop file: $META (see docs/TASKBAR_ICON.md)" >&2
 	exit 1
 fi
-# rfiles starts DirectLook from the running binary's own directory (ipc::exe
+# timfolders starts DirectLook from the running binary's own directory (ipc::exe
 # looks for "directlook" next to current_exe), so ~/.bin needs one too. Here a
 # plain symlink suffices — no desktop file fights over the name "directlook",
 # DirectLook's current_exe resolves back into target/debug (its settings
-# button finds rfiles there), and it always points at the newest build, so no
+# button finds timfolders there), and it always points at the newest build, so no
 # inode check is needed.
-ln -sfn /home/tim/code/rfiles/target/debug/directlook "$HOME/.bin/directlook"
+ln -sfn /home/tim/code/timfolders/target/debug/directlook "$HOME/.bin/directlook"
 exec -a "$META" "$LINK" "$@"
 ```
 
@@ -114,16 +114,16 @@ Usage: `rf /home/tim/Downloads` — same binary, same window, native Wayland, an
 the taskbar wears the folder's icon. Notes:
 
 - The hardlink is a *copy of the name*, not of the bytes: one inode, no extra
-  disk. `cargo build` replaces `target/debug/rfiles` with a new inode, and the
+  disk. `cargo build` replaces `target/debug/timfolders` with a new inode, and the
   wrapper's inode check re-links on the next run, so a rebuilt binary is picked
   up without manual steps.
 - The wrapper is per-machine tooling, not part of the build; nothing in the
   repository depends on it.
 - The kernel's comm (and `ps`/`top`) is `.rf-native` (from the exec'd file),
   while the command line's `argv[0]` is the metadata desktop file path; use
-  `pgrep -f rfiles-dev.desktop` or `pgrep -x .rf-native` to find it.
-- The installed release menu entry and binary (`/usr/lib/rfiles/rfiles`) are
-  unaffected; the dev build gets its own `rfiles (dev)` menu entry from the
+  `pgrep -f timfolders-dev.desktop` or `pgrep -x .rf-native` to find it.
+- The installed release menu entry and binary (`/usr/lib/timfolders/timfolders`) are
+  unaffected; the dev build gets its own `timfolders (dev)` menu entry from the
   launcher desktop file below. XWayland sessions show the folder icon with the
   real name either way.
 
@@ -136,27 +136,27 @@ fallback in `windowUrlFromMetadata`). It showed the folder icon while the
 window was open, but after closing it had no `.desktop` service to resolve:
 the icon fell back to `unknown`, and clicking it could not launch anything.
 
-The fix uses two desktop files with the same basename, `rfiles-dev.desktop`:
+The fix uses two desktop files with the same basename, `timfolders-dev.desktop`:
 
 1. **The real launcher entry** lives in
-   `~/.local/share/applications/rfiles-dev.desktop`. It has
-   `Exec=/home/tim/.bin/rf %U`, `Icon=rfiles`, and no `StartupWMClass`
+   `~/.local/share/applications/timfolders-dev.desktop`. It has
+   `Exec=/home/tim/.bin/rf %U`, `Icon=timfolders`, and no `StartupWMClass`
    matching the app id. `LauncherTasksModel` resolves it when a pinned
    launcher needs its icon and launch target.
 2. **The metadata entry** lives outside the application directories at
-   `~/.bin/.rf-meta/rfiles-dev.desktop`, is executable (`chmod 755`), and has
+   `~/.bin/.rf-meta/timfolders-dev.desktop`, is executable (`chmod 755`), and has
    **no `Icon=` key**. It is not scanned by KService into the application
    database.
 
 ```ini
-# ~/.local/share/applications/rfiles-dev.desktop
+# ~/.local/share/applications/timfolders-dev.desktop
 [Desktop Entry]
 Type=Application
-Name=rfiles (dev)
+Name=timfolders (dev)
 GenericName=File Manager
-Comment=Dev build of rfiles with per-folder taskbar icon
+Comment=Dev build of timfolders with per-folder taskbar icon
 Exec=/home/tim/.bin/rf %U
-Icon=rfiles
+Icon=timfolders
 Terminal=false
 Categories=System;FileTools;FileManager;
 MimeType=inode/directory;
@@ -170,10 +170,10 @@ Exec=/home/tim/.bin/rf --new-window
 ```
 
 ```ini
-# ~/.bin/.rf-meta/rfiles-dev.desktop
+# ~/.bin/.rf-meta/timfolders-dev.desktop
 [Desktop Entry]
 Type=Application
-Name=rfiles (dev)
+Name=timfolders (dev)
 GenericName=File Manager
 Exec=/home/tim/.bin/rf %U
 Terminal=false
@@ -182,17 +182,17 @@ NoDisplay=true
 
 The wrapper sets the client's `argv[0]` to the metadata entry path with
 `exec -a`. The task manager's pid fallback therefore builds
-`file:///home/tim/.bin/.rf-meta/rfiles-dev.desktop`. When `appDataFromUrl`
+`file:///home/tim/.bin/.rf-meta/timfolders-dev.desktop`. When `appDataFromUrl`
 reads that local desktop file, its basename finds the real entry by storage id
 and resolves the window's `LauncherUrl` to
-`applications:rfiles-dev.desktop` — so *Pin to Task Manager* saves a valid,
+`applications:timfolders-dev.desktop` — so *Pin to Task Manager* saves a valid,
 launchable application URL. Because the metadata path is not the real entry's
 path, the icon is read from the icon-less metadata copy instead, leaving
 `AppData::icon` null; `WaylandTasksModel::icon()` then falls back to the
 window's `xdg_toplevel_icon`, preserving the per-folder picture.
 
 While the app is running, the window and pinned launcher match and group;
-once the window closes, the pinned launcher remains with the rfiles icon from
+once the window closes, the pinned launcher remains with the timfolders icon from
 the real entry and clicking it runs `/home/tim/.bin/rf`, starting the wrapper
 again. After creating or changing either file, rebuild the service cache with
 `kbuildsycoca6 --noincremental`. If an old broken `.rf-native` pin is still on

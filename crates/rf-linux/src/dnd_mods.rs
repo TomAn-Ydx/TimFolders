@@ -1,4 +1,4 @@
-//! The drag-and-drop keys, relayed between rfiles instances.
+//! The drag-and-drop keys, relayed between TimFolders instances.
 //!
 //! While a native drag runs, the compositor sends the keys to the window under the pointer —
 //! once the pointer is over another window (or another instance's window) the instance that
@@ -10,8 +10,8 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-const PATH: &str = "/org/rfiles/Drag";
-const IFACE: &str = "org.rfiles.Drag";
+const PATH: &str = "/org/timfolders/Drag";
+const IFACE: &str = "org.timfolders.Drag";
 const KEYS: &str = "Keys";
 
 fn connection() -> Option<&'static zbus::blocking::Connection> {
@@ -53,7 +53,7 @@ pub fn listen<F: Fn(u8) + Send + 'static>(on_keys: F) -> bool {
         .map(|r| r.build());
     let Ok(rule) = rule else { return false };
     std::thread::Builder::new()
-        .name("rfiles-drag-keys".into())
+        .name("timfolders-drag-keys".into())
         .spawn(move || {
             let Some(conn) = connection() else { return };
             let Ok(messages) = zbus::blocking::MessageIterator::for_match_rule(rule, conn, Some(16))

@@ -1,5 +1,5 @@
-//! The Open/Save dialog other apps get when rfiles is their portal's FileChooser
-//! (`rfiles --file-chooser-service`, see rf-linux `file_chooser`). One window per request:
+//! The Open/Save dialog other apps get when TimFolders is their portal's FileChooser
+//! (`timfolders --file-chooser-service`, see rf-linux `file_chooser`). One window per request:
 //! places on the left, the folder list (a [`FolderView`] in picker mode) and, at the bottom,
 //! the file name (saving), the file type and the buttons.
 
@@ -32,7 +32,7 @@ static OPEN: AtomicUsize = AtomicUsize::new(0);
 const IDLE: Duration = Duration::from_secs(120);
 
 /// Starts answering the portal's calls in this (windowless) app: each opens a picker. Quits
-/// when idle, and at once if another rfiles already serves the portal.
+/// when idle, and at once if another TimFolders already serves the portal.
 pub(crate) fn serve(cx: &mut App) {
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<(Request, oneshot::Sender<Outcome>, oneshot::Receiver<()>)>();
     let handler: rf_linux::file_chooser::Handler = std::sync::Arc::new(move |req, reply, close| {
@@ -69,7 +69,7 @@ pub(crate) fn serve(cx: &mut App) {
     .detach();
 }
 
-/// What the command line asks for (`rfiles --pick-file` and friends).
+/// What the command line asks for (`timfolders --pick-file` and friends).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ask {
     /// One existing file.
@@ -80,8 +80,8 @@ pub enum Ask {
     Files,
 }
 
-/// The standalone picker — `rfiles --pick-file`, `--pick-folder`, `--pick-files`: the Open
-/// dialog a script would reach for zenity or kdialog, in rfiles' own look. The chosen paths
+/// The standalone picker — `timfolders --pick-file`, `--pick-folder`, `--pick-files`: the Open
+/// dialog a script would reach for zenity or kdialog, in TimFolders' own look. The chosen paths
 /// go to stdout, one per line, and the process exits — 0 with a choice, 1 when the window is
 /// closed or cancelled. No portal, no D-Bus: the request is built here, and the outcome never
 /// leaves the process but the printer.
@@ -135,7 +135,7 @@ fn pick_cli_open(
 ) {
     let req = Request {
         kind: Kind::Open,
-        app_id: "rfiles-pick".into(),
+        app_id: "timfolders-pick".into(),
         parent_window: String::new(),
         title,
         accept_label: None,
@@ -172,7 +172,7 @@ fn pick_cli_open(
     .detach();
 }
 
-/// The app's own folder picker, for rfiles' own dialogs (the cloud folder's mount point):
+/// The app's own folder picker, for TimFolders' own dialogs (the cloud folder's mount point):
 /// the same Open dialog the command line's `--pick-folder` opens, but the choice comes
 /// back through the returned receiver — `Some` the folder picked, `None` when the window
 /// is closed or cancelled — instead of stdout and an exit. `start` is where the picker
@@ -180,7 +180,7 @@ fn pick_cli_open(
 pub(crate) fn pick_folder_in_app(title: String, start: Option<PathBuf>, cx: &mut App) -> oneshot::Receiver<Option<PathBuf>> {
     let req = Request {
         kind: Kind::Open,
-        app_id: "rfiles-dialog".into(),
+        app_id: "timfolders-dialog".into(),
         parent_window: String::new(),
         title,
         accept_label: None,
@@ -252,7 +252,7 @@ fn open_with_start(
         window_background: WindowBackgroundAppearance::MicaBackdrop,
         // its own app id, so tiling compositors can float it by rule (they can't tell it's a
         // dialog: Wayland gives it no parent in another app)
-        app_id: Some("rfiles-dialog".into()),
+        app_id: Some("timfolders-dialog".into()),
         // a dialog: tiling compositors float it (Wayland's xdg-dialog)
         kind: WindowKind::Dialog,
         ..TitleBar::window_options()

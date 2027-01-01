@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.TomAn-Ydx.TimFolders</id>
+  <name>TimFolders</name>
+  <summary>Fast file manager with tabs, dual panes and previews</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <launchable type="desktop-id">timfolders.desktop</launchable>
+  <!-- TimFolders was called rfiles, and rfiles was called rustyfiles before -->
+  <replaces>
+    <id>io.github.benjaminfenech.rfiles</id>
+    <id>io.github.benjaminfenech.rustyfiles</id>
+  </replaces>
+  <description>
+    <p>
+      TimFolders is a file manager written in Rust: tabs, dual panes, a column view,
+      DirectLook previews (images, PDFs, video, text, archives), archives as folders,
+      tags, git status, network locations and removable drives.
+    </p>
+    <p>
+      TimFolders continues rfiles, which began as the Linux port of rustyfiles by
+      Özer Güzel. Settings and folder history carry over from an older name on first run.
+    </p>
+  </description>
+  <url type="homepage">https://github.com/TomAn-Ydx/TimFolders</url>
+  <url type="bugtracker">https://github.com/TomAn-Ydx/TimFolders/issues</url>
+  <categories>
+    <category>System</category>
+    <category>FileManager</category>
+  </categories>
+  <provides>
+    <binary>timfolders</binary>
+    <mediatype>inode/directory</mediatype>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2027-01-01">
+      <description>
+        <p>
+          First release as TimFolders: the app, its settings folder, its packages and its
+          icons carry the new name, and an install under an older name keeps its settings
+          and folder history. Everything rfiles 0.18.0 could do, TimFolders can do.
+        </p>
+      </description>
+    </release>
+  </releases>
+</component>

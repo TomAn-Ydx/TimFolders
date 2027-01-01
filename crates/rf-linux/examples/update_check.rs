@@ -25,7 +25,7 @@ fn main() -> anyhow::Result<()> {
     }
     if std::env::args().any(|a| a == "--download") {
         let a = update::pick_asset(&r, update::Install::Flatpak, arch).expect("a Flatpak for this CPU");
-        let dir = std::env::temp_dir().join("rfiles-update-check");
+        let dir = std::env::temp_dir().join("timfolders-update-check");
         let f = update::download(a, &dir, &|d, t| eprint!("\r{} / {} KB", d >> 10, t >> 10), &|| false)?;
         println!("\ndownloaded and verified: {}", f.display());
         let _ = std::fs::remove_dir_all(&dir);

@@ -1,4 +1,4 @@
-//! Audio conversion in a helper process of its own: `rfiles --audio-helper <file> <format> <kbps> <rate> <channels> <bits> <tags>`
+//! Audio conversion in a helper process of its own: `timfolders --audio-helper <file> <format> <kbps> <rate> <channels> <bits> <tags>`
 //! converts ONE file (`rf_linux::convert_audio::convert_file`) and tells what it does on stdout, one line at a time:
 //! `DEST <path>` when the new file exists, `P <permille>` as it goes, and at the end `OK <path>` or `ERR <why>`.
 //!
@@ -155,7 +155,7 @@ fn parse_line(line: &str) -> Option<Line> {
 /// half-written file removed.
 pub fn convert_one(source: &Path, format: AudioFormat, options: &AudioOptions, cancel: &AtomicBool, progress: &mut dyn FnMut(f32)) -> anyhow::Result<Option<PathBuf>> {
     use std::process::{Command, Stdio};
-    // (a test names the built rfiles: its own exe is the test harness)
+    // (a test names the built TimFolders: its own exe is the test harness)
     let exe = match HELPER_EXE.get() {
         Some(p) => p.clone(),
         None => std::env::current_exe()?,
@@ -284,11 +284,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The built rfiles beside the test's own (`cargo test` builds the binary of the package too).
+    /// The built TimFolders beside the test's own (`cargo test` builds the binary of the package too).
     fn built_exe() -> Option<PathBuf> {
         // (target/debug/deps/rf_app-… normally; the nearest folder above the test that holds it, whatever the layout)
         let me = std::env::current_exe().ok()?;
-        me.ancestors().skip(1).map(|d| d.join("rfiles")).find(|exe| exe.is_file())
+        me.ancestors().skip(1).map(|d| d.join("timfolders")).find(|exe| exe.is_file())
     }
 
     /// A cancel ends the helper in the middle of a long file and leaves no half-written file; a finished run leaves the new file;

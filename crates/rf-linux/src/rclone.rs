@@ -1,8 +1,8 @@
 //! rclone: the system tool behind cloud folders (Settings → Cloud folders). Every call is
 //! a one-shot command — no daemon is run or required: a mounted folder shows up in
-//! /proc/mounts as `fuse.rclone` whatever started it, and that alone tells rfiles which
+//! /proc/mounts as `fuse.rclone` whatever started it, and that alone tells TimFolders which
 //! folders are there. Mounts are made with rclone's own `--daemon` flag, so they outlive
-//! rfiles; `fusermount3 -u` stops one again.
+//! TimFolders; `fusermount3 -u` stops one again.
 //!
 //! The install helper puts rclone's official static binary into `~/.local/bin` (no root),
 //! the same trick rclone.org's own installer does when you're not admin. Everything else
@@ -31,7 +31,7 @@ pub struct Remote {
     pub kind: String,
 }
 
-/// A running rclone mount, from /proc/mounts — including ones started outside rfiles.
+/// A running rclone mount, from /proc/mounts — including ones started outside TimFolders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mount {
     /// The remote (and folder) it serves, e.g. `gdrive:Photos`.
@@ -40,7 +40,7 @@ pub struct Mount {
     pub path: PathBuf,
 }
 
-/// Which rclone to run: a copy rfiles installed under `~/.local/bin` wins over the one
+/// Which rclone to run: a copy TimFolders installed under `~/.local/bin` wins over the one
 /// on `PATH`; otherwise the bare name, which the exec looks up itself. `None` = rclone
 /// isn't installed anywhere.
 pub fn installed_path() -> Option<PathBuf> {
@@ -106,7 +106,7 @@ pub fn remotes(bin: &Path) -> Result<Vec<Remote>> {
     Ok(parse_dump(&String::from_utf8_lossy(&r.stdout)))
 }
 
-/// The running rclone mounts (from /proc/mounts, so also ones rfiles didn't start).
+/// The running rclone mounts (from /proc/mounts, so also ones TimFolders didn't start).
 pub fn mounts() -> Vec<Mount> {
     parse_mounts(&std::fs::read_to_string("/proc/mounts").unwrap_or_default())
 }
@@ -291,7 +291,7 @@ fn wrap_providers(v: serde_json::Value) -> serde_json::Value {
 }
 
 /// Mounts `remote_path` (`gdrive:Photos`) on `dir` — rclone's own daemon, so the mount
-/// outlives rfiles; stop it with [`unmount`]. `vfs_cache` is rclone's `--vfs-cache-mode`
+/// outlives TimFolders; stop it with [`unmount`]. `vfs_cache` is rclone's `--vfs-cache-mode`
 /// ("off", "minimal", "writes", "full"; empty for rclone's own default), `extra` is added
 /// to the command line as given. Creates the (empty) mount folder; waits until rclone
 /// says the mount is up. Blocks — worker threads.
@@ -318,7 +318,7 @@ pub fn mount(bin: &Path, remote_path: &str, dir: &Path, vfs_cache: &str, extra: 
     Ok(())
 }
 
-/// Stops the mount on `dir` — one rfiles started or not (it asks FUSE, not rclone).
+/// Stops the mount on `dir` — one TimFolders started or not (it asks FUSE, not rclone).
 pub fn unmount(dir: &Path) -> Result<()> {
     for prog in ["fusermount3", "fusermount"] {
         if !sandbox::in_path(prog) {
@@ -333,7 +333,7 @@ pub fn unmount(dir: &Path) -> Result<()> {
         }
         bail!("{}", explain(&r, &format!("couldn't unmount {}", dir.display())));
     }
-    bail!("fusermount isn't installed: {} can't be unmounted by rfiles", dir.display())
+    bail!("fusermount isn't installed: {} can't be unmounted by TimFolders", dir.display())
 }
 
 /// How far [`install_binary`] has come.
@@ -438,7 +438,7 @@ fn unpack_binary(zip: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// The package manager command that installs rclone on this distribution, picked from
-/// the text of /etc/os-release (pure; unit-tested). `None` for distributions rfiles
+/// the text of /etc/os-release (pure; unit-tested). `None` for distributions TimFolders
 /// doesn't know (offer the static binary instead).
 pub fn package_install_command(os_release: &str) -> Option<&'static str> {
     let field = |k: &str| {
@@ -470,7 +470,7 @@ pub fn package_install_command(os_release: &str) -> Option<&'static str> {
 /// the install is through; worker threads.
 pub fn install_package(output: &(dyn Fn(String) + Send + Sync)) -> Result<()> {
     let cmd = package_install_command(&std::fs::read_to_string("/etc/os-release").unwrap_or_default())
-        .ok_or_else(|| anyhow!("this distribution's package manager isn't one rfiles knows — install rclone by hand, or use the rclone.org binary"))?;
+        .ok_or_else(|| anyhow!("this distribution's package manager isn't one TimFolders knows — install rclone by hand, or use the rclone.org binary"))?;
     // root's PATH under pkexec doesn't always hold the package manager, and its locale
     // would hide the English progress words from the parsing above
     let script = format!("export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export LANG=C; {cmd}");

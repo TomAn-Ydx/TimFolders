@@ -343,7 +343,7 @@ pub(crate) fn cloud_service_name(brand: &'static str) -> Option<&'static str> {
 }
 
 /// The embedded official logo SVG bytes for a cloud provider brand, or `None` if unknown.
-/// Baked into the binary so installed rfiles shows them too (not just this checkout).
+/// Baked into the binary so installed TimFolders shows them too (not just this checkout).
 pub(crate) fn cloud_logo_bytes(name: &str) -> Option<&'static [u8]> {
     match name {
         "google-drive" => Some(GOOGLE_DRIVE_SVG),
