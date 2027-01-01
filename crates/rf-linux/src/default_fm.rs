@@ -174,15 +174,34 @@ fn desktop_entry(exe: &str) -> String {
     )
 }
 
-/// Whether the package installed TimFolders' own icon (`hicolor/…/apps/timfolders.*`): this
-/// entry replaces the package's (same name), so it should look the same.
+/// The system data directories (`XDG_DATA_DIRS`, the spec's defaults when unset): where a
+/// package installs desktop entries and icons.
+fn data_dirs() -> Vec<PathBuf> {
+    std::env::var("XDG_DATA_DIRS").ok().filter(|s| !s.is_empty()).map_or_else(
+        || vec![PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")],
+        |dirs| dirs.split(':').filter(|d| !d.is_empty()).map(PathBuf::from).collect(),
+    )
+}
+
+/// Whether TimFolders' own icon is installed where the icon theme reads it: the package's
+/// (`hicolor/…/apps/timfolders.*` under XDG_DATA_DIRS) or the user's (XDG_DATA_HOME, which
+/// [`ensure_entry`'s companion in rf-app writes for a packageless binary). This entry
+/// replaces the package's (same name), so it should look the same.
 fn icon_installed() -> bool {
-    // (set but empty is the same as not set, as the XDG spec says)
-    let dirs = std::env::var("XDG_DATA_DIRS").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    dirs.split(':').filter(|d| !d.is_empty()).any(|d| {
-        let hicolor = Path::new(d).join("icons/hicolor");
+    let user = dirs::data_dir().is_some_and(|d| {
+        let hicolor = d.join("icons/hicolor");
+        hicolor.join("scalable/apps/timfolders.svg").exists() || hicolor.join("256x256/apps/timfolders.png").exists()
+    });
+    user || data_dirs().iter().any(|d| {
+        let hicolor = d.join("icons/hicolor");
         hicolor.join("scalable/apps/timfolders.svg").exists() || hicolor.join("256x256/apps/timfolders.png").exists()
     })
+}
+
+/// Whether a `timfolders.desktop` is installed for the whole system (a package did): then
+/// the desktop resolves the window without the user having an entry of their own.
+fn system_entry_exists() -> bool {
+    data_dirs().iter().any(|d| d.join("applications").join(DESKTOP_ID).exists())
 }
 
 fn service_entry(exe: &str) -> String {
@@ -289,12 +308,9 @@ pub fn is_enabled(classes_root: &str) -> bool {
     pl.mimeapps().iter().find_map(|f| std::fs::read_to_string(f).ok().and_then(|t| default_in(&t, FOLDER))).as_deref() == Some(DESKTOP_ID)
 }
 
-/// The exe our desktop entry starts (None when not enabled).
-pub fn registered_exe(classes_root: &str) -> Option<PathBuf> {
-    if !is_enabled(classes_root) {
-        return None;
-    }
-    let text = std::fs::read_to_string(places(classes_root)?.desktop_file()).ok()?;
+/// The program of a desktop entry's `Exec=` line: the first token, unquoted, with `%%`
+/// back to `%` (the key file spec's escapes).
+fn exec_program(text: &str) -> Option<String> {
     let exec = text.lines().find_map(|l| l.strip_prefix("Exec="))?;
     let first = match exec.strip_prefix('"') {
         Some(rest) => {
@@ -312,7 +328,16 @@ pub fn registered_exe(classes_root: &str) -> Option<PathBuf> {
         }
         None => exec.split_whitespace().next()?.to_string(),
     };
-    Some(PathBuf::from(first.replace("%%", "%")))
+    Some(first.replace("%%", "%"))
+}
+
+/// The exe our desktop entry starts (None when not enabled).
+pub fn registered_exe(classes_root: &str) -> Option<PathBuf> {
+    if !is_enabled(classes_root) {
+        return None;
+    }
+    let text = std::fs::read_to_string(places(classes_root)?.desktop_file()).ok()?;
+    Some(PathBuf::from(exec_program(&text)?))
 }
 
 /// While we are the default, a desktop entry pointing at an exe that no longer exists (moved,
@@ -327,6 +352,37 @@ pub fn heal(current: &str, classes_root: &str) -> bool {
         Some(old) if !old.exists() && Path::new(current).exists() => enable(current, classes_root).is_ok(),
         _ => false,
     }
+}
+
+/// Makes sure a desktop entry that resolves this window exists, so the desktop can show
+/// TimFolders' icon and pin it: Plasma and GNOME tie a window to its entry through
+/// StartupWMClass and the entry's Exec line, and cannot pin what they cannot resolve (the
+/// taskbar shows "?" and a pin stored from an unresolved window dies with the window). The
+/// package's entry (XDG_DATA_DIRS) or the user's own entry already covering this exe does;
+/// a user entry whose program vanished (moved, rebuilt elsewhere) is re-pointed here.
+/// Inside Flatpak the bundle ships its own entry. True when something was written.
+pub fn ensure_entry(exe: &str, classes_root: &str) -> anyhow::Result<bool> {
+    if crate::sandbox::is_flatpak() {
+        return Ok(false);
+    }
+    let Some(pl) = places(classes_root) else { return Ok(false) };
+    let user = pl.desktop_file();
+    if user.exists() {
+        let Ok(text) = std::fs::read_to_string(&user) else { return Ok(false) };
+        match exec_program(&text) {
+            // already ours
+            Some(old) if old == exe => return Ok(false),
+            // a live program of someone else's (a source build next to an installed copy,
+            // a hand-written entry): leave it alone
+            Some(old) if Path::new(&old).exists() => return Ok(false),
+            // ours with the program gone, or no Exec at all: re-point it here
+            _ => {}
+        }
+    } else if system_entry_exists() {
+        return Ok(false);
+    }
+    write(&user, &desktop_entry(exe))?;
+    Ok(true)
 }
 
 /// timfolders was called rustyfiles before (desktop entry `old_id`, `rustyfiles.desktop`). When
@@ -469,6 +525,32 @@ mod tests {
         // someone else became the default since: disabling leaves them be
         let changed = on.replace("inode/directory=timfolders.desktop;", "inode/directory=nautilus.desktop;");
         assert_eq!(default_in(&without_default(&changed, FOLDER, DESKTOP_ID), FOLDER).as_deref(), Some("nautilus.desktop"));
+    }
+
+    #[test]
+    fn ensure_entry_writes_and_heals() {
+        let base = std::env::temp_dir().join(format!("rf-ensure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.to_string_lossy().into_owned();
+        let user = base.join("data/applications/timfolders.desktop");
+
+        // nothing anywhere: the entry appears, carrying the exe and the matching StartupWMClass
+        assert!(ensure_entry("/opt/timfolders/timfolders", &root).unwrap());
+        let text = std::fs::read_to_string(&user).unwrap();
+        assert!(text.contains("Exec=/opt/timfolders/timfolders %U\n"), "{text}");
+        assert!(text.contains("StartupWMClass=timfolders\n"), "{text}");
+        // again: it is already ours, nothing is rewritten
+        assert!(!ensure_entry("/opt/timfolders/timfolders", &root).unwrap());
+
+        // the program is gone: re-pointed at the new one
+        assert!(ensure_entry("/new/place/timfolders", &root).unwrap());
+        assert!(std::fs::read_to_string(&user).unwrap().contains("Exec=/new/place/timfolders %U\n"));
+
+        // an entry whose program still exists stays as it is (a source build beside an install)
+        std::fs::write(&user, "[Desktop Entry]\nExec=/bin/sh %U\n").unwrap();
+        assert!(!ensure_entry("/new/place/timfolders", &root).unwrap());
+        assert!(std::fs::read_to_string(&user).unwrap().contains("Exec=/bin/sh %U\n"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

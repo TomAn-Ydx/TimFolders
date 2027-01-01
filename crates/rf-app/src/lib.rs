@@ -11,6 +11,55 @@ pub fn dbg_log(msg: &str) {
     }
 }
 
+/// The packaged icon, written for the desktop entry of a packageless binary (see
+/// [`ensure_desktop_integration`]).
+const DESKTOP_ICON_SVG: &[u8] = include_bytes!("../assets/timfolders.svg");
+const DESKTOP_ICON_PNG: &[u8] = include_bytes!("../assets/timfolders.png");
+
+/// Out-of-the-box desktop integration for a binary run without a package: a desktop entry
+/// that resolves this window — so the desktop shows TimFolders' icon and can pin it, which
+/// needs an entry whose name and StartupWMClass match the window's app id — plus the icon
+/// when no package installed one. A package's entry (XDG_DATA_DIRS), the user's own entry
+/// covering this exe, Flatpak (the bundle ships an entry) and test instances
+/// (`RFILES_CONFIG_DIR`) all make this a no-op. Called from the start-up thread.
+pub fn ensure_desktop_integration() {
+    if std::env::var_os("RFILES_CONFIG_DIR").is_some() || rf_linux::sandbox::is_flatpak() {
+        return;
+    }
+    // the entry's Icon= is timfolders once an icon exists where the theme reads it; write
+    // ours first when neither the package's nor an earlier one is there
+    let user_icons = dirs::data_dir().map(|d| d.join("icons/hicolor"));
+    let have_icon = user_icons.as_ref().is_some_and(|h| {
+        h.join("scalable/apps/timfolders.svg").exists() || h.join("256x256/apps/timfolders.png").exists()
+    });
+    if let (Some(icons), false) = (&user_icons, have_icon) {
+        for (path, bytes) in [
+            (icons.join("scalable/apps/timfolders.svg"), DESKTOP_ICON_SVG),
+            (icons.join("256x256/apps/timfolders.png"), DESKTOP_ICON_PNG),
+        ] {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(&path, bytes);
+        }
+    }
+    let Ok(me) = std::env::current_exe() else { return };
+    match rf_linux::default_fm::ensure_entry(&me.display().to_string(), rf_linux::default_fm::CLASSES) {
+        Ok(true) => {
+            log::info!("desktop entry: {}", me.display());
+            // KDE's service cache has to notice the new entry; harmless where the tool is absent
+            let _ = std::process::Command::new("kbuildsycoca6")
+                .args(["--noincremental"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+        }
+        Ok(false) => {}
+        Err(e) => log::warn!("desktop entry: {e}"),
+    }
+}
+
 mod actions;
 mod aliases;
 mod background;
@@ -144,15 +193,16 @@ pub fn open_main_window(
         window_bounds: Some(bounds.unwrap_or_else(|| WindowBounds::centered(size(px(1280.), px(800.)), cx))),
         window_min_size: Some(size(px(720.), px(420.))),
         window_background: WindowBackgroundAppearance::MicaBackdrop,
-        // An app id no desktop file claims: Plasma and friends show a grouped window's
-        // launcher (.desktop) icon instead of the window's own, which would hide the
-        // per-folder picture TimFolders sets as it navigates; an unmatched id lets the taskbar
-        // wear it. Flatpak keeps its id — the sandbox requires it.
-        app_id: if rf_linux::sandbox::flatpak_id().is_some() {
-            crate::sys::app_id("timfolders")
-        } else {
-            Some("timfolders-main".into())
-        },
+        // The app id the desktop matches the window against (Wayland app_id, X11 WM_CLASS):
+        // it equals the desktop entry's name and its StartupWMClass, so Plasma and GNOME
+        // resolve the window to timfolders.desktop — its icon, pinning and window rules work
+        // out of the box. An id no entry claims shows as "?" and cannot be pinned, and the
+        // trick of keeping it unmatched bought nothing on Plasma anyway (docs/TASKBAR_ICON.md
+        // measured it). The per-folder picture the window keeps setting over
+        // xdg_toplevel_icon / _NET_WM_ICON shows through on X11/XWayland; Plasma's taskbar
+        // prefers the application icon of a resolved window by design (kde bug 459735).
+        // Flatpak keeps its app id, which the sandbox requires.
+        app_id: crate::sys::app_id("timfolders"),
         ..TitleBar::window_options()
     };
     if let Err(e) = gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| Workspace::new(start, ipc, window, cx))) {
@@ -387,6 +437,9 @@ pub fn main() {
         crate::archive_view::clean_temp();
         // rustyfiles' (the old name's) default file manager and autostart entries become ours
         renamed::adopt_old_integration();
+        // a binary run without a package gets the desktop entry (and icon) it needs to be
+        // resolved, shown and pinned out of the box
+        ensure_desktop_integration();
         // default file manager whose registered exe vanished (moved / rebuilt elsewhere):
         // re-point it here, or other apps can't open any folder. Not from test instances.
         if std::env::var_os("RFILES_CONFIG_DIR").is_none() {

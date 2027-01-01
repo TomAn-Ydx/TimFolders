@@ -207,3 +207,29 @@ heuristics. Context worth citing: bug 459735 discusses the icon policy, and
 Coldplate PR 119 reports the same app-icon-over-window-icon split on Plasma
 6.8.1. Until then, native Wayland sessions on Plasma wear the app icon unless
 launched through a non-matching executable name, as above.
+
+## Resolution (2027-01-01): the app id matches the entry; pinning works out of the box
+
+The unmatched `timfolders-main` id turned out to be pure loss: as measured above it
+buys nothing on Plasma (the pid fallback shows the application icon anyway), and it
+costs desktop resolution — a window whose id no entry claims shows as "?", and
+pinning it stores a service that cannot launch after the window closes.
+
+The native app id is now `timfolders` — the desktop entry's filename and its
+`StartupWMClass` — so Plasma and GNOME resolve the window to `timfolders.desktop`:
+icon, pinning and window rules work. The per-folder picture is still sent over
+`xdg_toplevel_icon` / `_NET_WM_ICON`; it shows through on X11/XWayland and on
+compositors that prefer the window icon, while Plasma's taskbar keeps preferring the
+application icon of a resolved window by design (bug 459735).
+
+A binary run without a package has no entry at all, which no app id can fix: at
+start-up `ensure_desktop_integration` (rf-app) now writes
+`~/.local/share/applications/timfolders.desktop` — and the packaged icon when no
+package installed one — pointing at the running binary, and re-points it when that
+binary moves (`rf_linux::default_fm::ensure_entry`). A package's entry
+(XDG_DATA_DIRS) or an entry already covering the exe stops it from writing; Flatpak
+(the bundle ships an entry) and test instances (`RFILES_CONFIG_DIR`) are no-ops.
+
+The `rf` wrapper above is obsolete: with a matched app id its window resolves too, so
+Plasma shows the application icon through it as well. It is kept here as a record of
+the investigation; pinning no longer needs it.
