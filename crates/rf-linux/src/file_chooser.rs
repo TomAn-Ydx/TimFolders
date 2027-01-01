@@ -5,7 +5,8 @@
 //! for them); the portal passes the call to the backend `portals.conf` names for FileChooser.
 //! The packages install `timfolders.portal` (so the portal knows the backend) and a D-Bus service
 //! file that starts `timfolders --file-chooser-service`; [`set_enabled`] names TimFolders in the
-//! user's `portals.conf`.
+//! user's `portals.conf`. A binary run without a package installs the same two files into the
+//! user's data dir at start-up ([`ensure_backend_installed`]).
 //!
 //! [`serve`] answers the calls: each one becomes a [`Request`] for the app's picker window,
 //! and the call returns when the picker sends its [`Outcome`] (or the portal closes the
@@ -335,17 +336,19 @@ pub fn serve(handler: Handler) -> anyhow::Result<()> {
 
 // --- choosing TimFolders in portals.conf ----------------------------------------------------------
 
-/// Where the portal finds backends (`timfolders.portal` is installed by the packages).
+/// Where the portal finds backends (`timfolders.portal` is installed by the packages, or by
+/// [`ensure_backend_installed`] for a packageless binary).
 fn portal_dirs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::env::var_os("XDG_DESKTOP_PORTAL_DIR").map(PathBuf::from).into_iter().collect();
-    v.extend(["/usr/share/xdg-desktop-portal/portals", "/usr/local/share/xdg-desktop-portal/portals"].map(PathBuf::from));
+    v.extend(system_portal_dirs());
     v
 }
 
-/// Whether the portal can use TimFolders at all: `timfolders.portal` is installed (the deb, rpm and
-/// Arch packages; not the Flatpak, which can't add portal backends).
+/// Whether the portal can use TimFolders at all: `timfolders.portal` is installed — by the deb,
+/// rpm and Arch packages, or by [`ensure_backend_installed`] for a packageless binary. Not the
+/// Flatpak, which can't add portal backends.
 pub fn installed() -> bool {
-    portal_dirs().iter().any(|d| d.join(format!("{PORTAL}.portal")).is_file())
+    portal_dirs().iter().any(|d| d.join(format!("{PORTAL}.portal")).is_file()) || user_portal_file().is_some_and(|f| f.is_file())
 }
 
 /// The `portals.conf` the portal reads for this desktop: `<desktop>-portals.conf` when the
@@ -445,6 +448,15 @@ pub fn enabled() -> bool {
 /// Makes TimFolders the Open/Save dialog (or gives the dialog back), then restarts the portal so
 /// apps get it from their next dialog on.
 pub fn set_enabled(on: bool) -> anyhow::Result<()> {
+    write_enabled(on)?;
+    restart_portal();
+    Ok(())
+}
+
+/// The config part of [`set_enabled`]: names TimFolders (or takes the name away) in the user's
+/// `portals.conf`. Only file reads and writes — safe on the UI thread; the restart is what
+/// [`set_enabled`] adds.
+pub fn write_enabled(on: bool) -> anyhow::Result<()> {
     let f = config_file().ok_or_else(|| anyhow::anyhow!("no config folder"))?;
     let old = std::fs::read_to_string(&f).unwrap_or_default();
     // a desktop-specific file the user doesn't have yet: start from the system's
@@ -456,7 +468,6 @@ pub fn set_enabled(on: bool) -> anyhow::Result<()> {
         }
         std::fs::write(&f, new)?;
     }
-    restart_portal();
     Ok(())
 }
 
@@ -474,11 +485,115 @@ fn system_config() -> Option<String> {
 }
 
 /// The portal reads `portals.conf` when it starts.
-fn restart_portal() {
+pub fn restart_portal() {
     let mut c = crate::sandbox::tool("systemctl", &[]);
     c.args(["--user", "try-restart", "xdg-desktop-portal.service"]);
     if let Err(e) = crate::tool::run(c, std::time::Duration::from_secs(10)) {
         log::info!("restarting xdg-desktop-portal: {e:#}");
+    }
+}
+
+// --- installing the backend for a packageless binary --------------------------------------------------
+
+/// The `timfolders.portal` that tells the portal the backend exists — the package's copy
+/// (`packaging/linux/timfolders.portal`) as text.
+fn portal_file() -> String {
+    format!("[portal]\nDBusName={BUS_NAME}\nInterfaces=org.freedesktop.FileChooser;\n")
+}
+
+/// The D-Bus service file that starts the backend: `exe` is run with [`SERVICE_ARG`].
+fn service_file(exe: &str) -> String {
+    format!("[D-BUS Service]\nName={BUS_NAME}\nExec={exe} {SERVICE_ARG}\n")
+}
+
+/// The program path from a service file's `Exec=` line.
+fn service_exec(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find_map(|l| l.strip_prefix("Exec="))
+        .and_then(|rest| rest.split_whitespace().next())
+        .map(str::to_string)
+}
+
+/// The user's `timfolders.portal` — the portal scans the user's data dir before the system's.
+fn user_portal_file() -> Option<PathBuf> {
+    Some(dirs::data_dir()?.join("xdg-desktop-portal/portals").join(format!("{PORTAL}.portal")))
+}
+
+/// The user's D-Bus service file for the backend.
+fn user_service_file() -> Option<PathBuf> {
+    Some(dirs::data_dir()?.join("dbus-1/services").join(format!("{BUS_NAME}.service")))
+}
+
+/// The places a package installs the backend into.
+fn system_portal_dirs() -> Vec<PathBuf> {
+    ["/usr/share/xdg-desktop-portal/portals", "/usr/local/share/xdg-desktop-portal/portals"].map(PathBuf::from).into_iter().collect()
+}
+
+/// Makes the backend visible for a TimFolders that no package installed: writes `timfolders.portal`
+/// (so the portal knows the backend) and the D-Bus service file that starts `exe` with
+/// [`SERVICE_ARG`], into the user's data dir. When a package's copy is there instead, the user's
+/// copies are removed rather than written: the portal scans the user dir first and would let a
+/// stale one shadow the package's. True when anything changed.
+pub fn ensure_backend(exe: &str, user_portal: &Path, user_service: &Path, system_dirs: &[PathBuf]) -> anyhow::Result<bool> {
+    if system_dirs.iter().any(|d| d.join(format!("{PORTAL}.portal")).is_file()) {
+        let mut changed = false;
+        for f in [user_portal, user_service] {
+            if f.exists() {
+                std::fs::remove_file(f)?;
+                changed = true;
+            }
+        }
+        return Ok(changed);
+    }
+    let mut changed = false;
+    if std::fs::read(user_portal).ok().as_deref() != Some(portal_file().as_bytes()) {
+        if let Some(d) = user_portal.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(user_portal, portal_file())?;
+        changed = true;
+    }
+    let re_point = match std::fs::read_to_string(user_service) {
+        Ok(old) => match service_exec(&old) {
+            // already ours
+            Some(ref e) if e == exe => false,
+            // a live program of someone else's (another build next to this one): leave it alone
+            Some(ref e) if Path::new(e).exists() => false,
+            // ours with the program gone, or no Exec at all: re-point it here
+            _ => true,
+        },
+        Err(_) => true,
+    };
+    if re_point {
+        if let Some(d) = user_service.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(user_service, service_file(exe))?;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+/// Installs the backend for the running binary when no package's copy is there — the packageless
+/// binary's way to be other apps' Open/Save dialog out of the box, like the desktop entry — then
+/// restarts the portal so it sees the new backend. A no-op from test instances and under Flatpak.
+pub fn ensure_backend_installed() {
+    if std::env::var_os("RFILES_CONFIG_DIR").is_some() || crate::sandbox::is_flatpak() {
+        return;
+    }
+    let (Some(exe), Some(user_portal), Some(user_service)) = (std::env::current_exe().ok(), user_portal_file(), user_service_file()) else {
+        return;
+    };
+    let exe = exe.display().to_string();
+    match ensure_backend(&exe, &user_portal, &user_service, &system_portal_dirs()) {
+        Ok(true) => {
+            log::info!("file chooser backend: {exe}");
+            // the portal reads its backend list when it starts
+            restart_portal();
+        }
+        Ok(false) => {}
+        Err(e) => log::warn!("file chooser backend: {e}"),
     }
 }
 
@@ -562,5 +677,44 @@ mod tests {
         let f = Filter { name: "x".into(), patterns: vec![Pattern::Glob("*.md".into()), Pattern::Mime("image/png".into())] };
         let spec = f.glob_spec();
         assert!(spec.starts_with("*.md;") && spec.contains("*.png"), "{spec}");
+    }
+
+    #[test]
+    fn ensure_backend_writes_heals_and_yields_to_the_package() {
+        let base = std::env::temp_dir().join(format!("rf-chooser-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let user_portal = base.join("data/xdg-desktop-portal/portals/timfolders.portal");
+        let user_service = base.join("data/dbus-1/services/org.freedesktop.impl.portal.desktop.timfolders.service");
+        let sys = [base.join("sys/xdg-desktop-portal/portals")];
+        // programs that do not exist (the re-point cases need the old one to be gone)
+        let exe_a = base.join("a/timfolders").display().to_string();
+        let exe_b = base.join("b/timfolders").display().to_string();
+
+        // nothing anywhere: the backend appears, the service points at the program
+        assert!(ensure_backend(&exe_a, &user_portal, &user_service, &sys).unwrap());
+        assert_eq!(std::fs::read_to_string(&user_portal).unwrap(), portal_file());
+        let svc = std::fs::read_to_string(&user_service).unwrap();
+        assert!(svc.contains("Name=org.freedesktop.impl.portal.desktop.timfolders"));
+        assert!(svc.contains(&format!("Exec={exe_a} --file-chooser-service")));
+        // the same program again: nothing changes
+        assert!(!ensure_backend(&exe_a, &user_portal, &user_service, &sys).unwrap());
+        // the program moved (the old path is gone): the service re-points to it
+        assert!(ensure_backend(&exe_b, &user_portal, &user_service, &sys).unwrap());
+        assert!(std::fs::read_to_string(&user_service).unwrap().contains(&format!("Exec={exe_b} --file-chooser-service")));
+        // a live program of someone else's: left alone
+        let other = base.join("other-build/timfolders");
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::write(&other, b"x").unwrap();
+        std::fs::write(&user_service, service_file(&other.display().to_string())).unwrap();
+        assert!(!ensure_backend(&exe_b, &user_portal, &user_service, &sys).unwrap());
+        assert!(std::fs::read_to_string(&user_service).unwrap().contains(&other.display().to_string()));
+        // the package's copy is there: the user's copies (which would shadow it) go, not get written
+        std::fs::create_dir_all(&sys[0]).unwrap();
+        std::fs::write(sys[0].join("timfolders.portal"), "[portal]\n").unwrap();
+        assert!(ensure_backend(&exe_a, &user_portal, &user_service, &sys).unwrap());
+        assert!(!user_portal.exists() && !user_service.exists());
+        // and with nothing of ours left: nothing to do
+        assert!(!ensure_backend(&exe_a, &user_portal, &user_service, &sys).unwrap());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

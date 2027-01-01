@@ -440,6 +440,8 @@ pub fn main() {
         // a binary run without a package gets the desktop entry (and icon) it needs to be
         // resolved, shown and pinned out of the box
         ensure_desktop_integration();
+        // ... and the portal backend that lets it be other apps' Open/Save dialog
+        rf_linux::file_chooser::ensure_backend_installed();
         // default file manager whose registered exe vanished (moved / rebuilt elsewhere):
         // re-point it here, or other apps can't open any folder. Not from test instances.
         if std::env::var_os("RFILES_CONFIG_DIR").is_none() {

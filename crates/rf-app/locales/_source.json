@@ -8138,5 +8138,10 @@
   "id": "ec158821",
   "en": "Remove from network",
   "new": true
+ },
+ {
+  "id": "9ca50088",
+  "en": "The Flatpak build can't add a portal backend; every other build installs timfolders.portal itself.",
+  "new": true
  }
 ]

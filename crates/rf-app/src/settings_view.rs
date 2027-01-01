@@ -3537,22 +3537,13 @@ fn terminal_choice(p: &Palette, current: &str) -> AnyElement {
 }
 
 /// "Use TimFolders for Open and Save dialogs": the portal's FileChooser (see rf-linux file_chooser).
+/// The state is a few file checks, so it is read right here — a worker thread would leave the
+/// card showing the wrong thing until some other event re-rendered it.
 fn file_chooser_card(p: &Palette) -> AnyElement {
-    static STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-    // 0 = not read yet, 1 = off, 2 = on, 3 = not installed (read on a worker thread)
-    let state = STATE.load(std::sync::atomic::Ordering::Relaxed);
-    let refresh = || {
-        std::thread::spawn(|| {
-            let s = if !rf_linux::file_chooser::installed() { 3 } else if rf_linux::file_chooser::enabled() { 2 } else { 1 };
-            STATE.store(s, std::sync::atomic::Ordering::Relaxed);
-        });
-    };
-    if state == 0 {
-        refresh();
-    }
-    let on = state == 2;
-    let note = if state == 3 {
-        t!("Needs the deb, rpm or Arch package (it installs the desktop portal's timfolders.portal); the Flatpak can't add a portal backend.")
+    let installed = rf_linux::file_chooser::installed();
+    let on = installed && rf_linux::file_chooser::enabled();
+    let note = if !installed {
+        t!("The Flatpak build can't add a portal backend; every other build installs timfolders.portal itself.")
     } else {
         t!("Apps that ask the desktop portal for a file dialog (Firefox, Chromium, GTK, Qt and Electron apps) get TimFolders. Turning it off gives the dialog back.")
     };
@@ -3561,18 +3552,16 @@ fn file_chooser_card(p: &Palette) -> AnyElement {
         L::FolderOpen,
         t!("Use TimFolders for Open and Save dialogs"),
         Some(note),
-        if state == 3 {
+        if !installed {
             div().into_any_element()
         } else {
             switch("file-chooser", p, on, move |window, _| {
-                STATE.store(if on { 1 } else { 2 }, std::sync::atomic::Ordering::Relaxed);
-                std::thread::spawn(move || {
-                    if let Err(e) = rf_linux::file_chooser::set_enabled(!on) {
-                        log::warn!("file chooser: {e:#}");
-                    }
-                    let s = if rf_linux::file_chooser::enabled() { 2 } else { 1 };
-                    STATE.store(s, std::sync::atomic::Ordering::Relaxed);
-                });
+                // the config write is instant and shows in the switch on the next render; the
+                // portal restart (which other apps' next dialog picks up) happens off the thread
+                if let Err(e) = rf_linux::file_chooser::write_enabled(!on) {
+                    log::warn!("file chooser: {e:#}");
+                }
+                std::thread::spawn(rf_linux::file_chooser::restart_portal);
                 window.refresh();
             })
         },
