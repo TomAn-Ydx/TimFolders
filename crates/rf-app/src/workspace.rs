@@ -3855,6 +3855,15 @@ impl Workspace {
                 if !this.editing_address && !this.search_mode {
                     this.begin_address_edit(window, cx);
                 }
+            }))
+            // A press anywhere outside the address bar closes the history dropdown. The chevron
+            // and the field sit inside the bar, so they still toggle / edit as before; the
+            // dropdown rows hang below the bar (outside its hitbox) and close it on pick.
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                if this.addr_history_open {
+                    this.addr_history_open = false;
+                    cx.notify();
+                }
             }));
 
         // The bar's buttons, in their configured order (Settings → Toolbars → Address Bar):
