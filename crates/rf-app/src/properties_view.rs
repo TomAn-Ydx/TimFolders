@@ -100,6 +100,7 @@ pub fn dialog_button(p: &Palette, id: &'static str, icon: Option<L>, label: &'st
 enum Page {
     General,
     Details,
+    Exif,
     Hashes,
     Sharing,
 }
@@ -312,6 +313,9 @@ pub struct PropsView {
     local: Option<PathBuf>,
     totals: Option<Totals>,
     media: Vec<(&'static str, String)>,
+    /// The file's EXIF note as (tag, value) pairs, probed once the info arrived; None until
+    /// then, Some(empty) when the file carries no note (no EXIF tab then).
+    exif: Option<Vec<(String, String)>>,
     name: Option<Entity<InputState>>,
     /// A network folder: (its URL, the name the sidebar's Network section shows for it, whether
     /// the desktop bookmarks it). The name box manages that name — the bookmark's title when
@@ -415,6 +419,7 @@ impl PropsView {
             local: None,
             totals: None,
             media: Vec::new(),
+            exif: None,
             name,
             net_pin,
             perm: PermEdit::default(),
@@ -604,11 +609,23 @@ impl PropsView {
             })
             .detach();
         } else {
+            // both probes below take the path by move
+            let exif_path = path.clone();
             let task = cx.background_spawn(async move { rf_linux::props::media_props(&path) });
             cx.spawn(async move |this, cx| {
                 let r = task.await;
                 let _ = this.update(cx, |v, cx| {
                     v.media = r;
+                    cx.notify();
+                });
+            })
+            .detach();
+            // the EXIF tab appears only for a file whose note carries something
+            let task = cx.background_spawn(async move { rf_linux::props::exif_tags(&exif_path) });
+            cx.spawn(async move |this, cx| {
+                let r = task.await;
+                let _ = this.update(cx, |v, cx| {
+                    v.exif = Some(r);
                     cx.notify();
                 });
             })
@@ -910,6 +927,10 @@ impl PropsView {
         let Some(Ok(info)) = &self.info else { return pages };
         if !info.is_dir {
             pages.push((Page::Details, t!("Details")));
+            // the camera's own note, when the file carries one
+            if self.exif.as_ref().is_some_and(|t| !t.is_empty()) {
+                pages.push((Page::Exif, t!("EXIF")));
+            }
         }
         if !info.is_dir {
             pages.push((Page::Hashes, t!("Hashes")));
@@ -1318,6 +1339,26 @@ impl PropsView {
         out
     }
 
+    /// The camera's own note (EXIF): every tag the file holds, in the file's order.
+    fn render_exif(&self, p: &Palette) -> Vec<AnyElement> {
+        let Some(tags) = &self.exif else { return Vec::new() };
+        let rows: Vec<AnyElement> = tags
+            .iter()
+            .map(|(k, v)| {
+                h_flex()
+                    .w_full()
+                    .gap_3()
+                    .items_start()
+                    .py(px(4.))
+                    .text_sm()
+                    .child(div().w(px(180.)).flex_shrink_0().text_color(p.text_secondary).child(k.clone()))
+                    .child(div().flex_1().min_w_0().text_color(p.text).child(v.clone()))
+                    .into_any_element()
+            })
+            .collect();
+        vec![card(p, rows)]
+    }
+
 }
 
 /// Everything the window shows about one item, read on a background thread.
@@ -1631,36 +1672,45 @@ impl Render for PropsView {
             )
             .child(name);
 
-        // tabs: flat Windows property-sheet tabs across the full width — the current one is
-        // tinted with the accent and carries a blue line along its top; thin dividers separate
-        // the rest (they wrap onto a second row when there are too many)
+        // tabs: the same segmented control as the workspace's strip — a soft-filled rounded
+        // band, the current page riding over it as a raised pill, each page with its icon
         let pages = self.pages();
         if !pages.iter().any(|(pg, _)| *pg == self.page) {
             self.page = Page::General;
         }
-        let tab_bg = p.accent.opacity(if p.dark { 0.24 } else { 0.16 });
-        let last = pages.len().saturating_sub(1);
-        let mut tabs = h_flex().w_full().flex_wrap().border_b_1().border_color(p.divider);
+        let mut tabs = h_flex()
+            // inset like the body and the footer (px_5), so the band lines up with them
+            .mx_5()
+            .p(px(2.))
+            .gap(px(2.))
+            .flex_wrap()
+            .rounded(theme::RADIUS_SM)
+            .bg(p.hover);
         let show_tabs = pages.len() > 1;
-        for (i, (pg, label)) in pages.into_iter().enumerate() {
+        for (_i, (pg, label)) in pages.into_iter().enumerate() {
             let on = pg == self.page;
+            let icon = match pg {
+                Page::General => L::Info,
+                Page::Details => L::FileText,
+                Page::Exif => L::Camera,
+                Page::Hashes => L::Hash,
+                Page::Sharing => L::Share2,
+            };
             tabs = tabs.child(
                 div()
                     .id(label)
-                    .relative()
-                    .flex_1()
-                    .min_w(px(96.))
-                    .h(px(34.))
+                    .h(px(28.))
                     .px_3()
+                    .gap_2()
                     .flex()
                     .items_center()
                     .justify_center()
+                    .rounded(theme::RADIUS_SM)
                     .text_sm()
                     .whitespace_nowrap()
-                    .text_color(p.text)
-                    .when(on, |d| d.bg(tab_bg).font_weight(FontWeight::MEDIUM).child(div().absolute().top_0().left_0().right_0().h(px(3.)).bg(p.accent)))
-                    .when(!on, |d| d.hover(|s| s.bg(p.hover)))
-                    .when(i < last, |d| d.border_r_1().border_color(p.divider))
+                    .when(on, |d| d.bg(p.card_bg).shadow_sm())
+                    .when(!on, |d| d.text_color(p.text_secondary).hover(|s| s.bg(p.pressed)))
+                    .child(Icon::new(icon).size(px(14.)).text_color(if on { p.accent } else { p.text_secondary }))
                     .child(label)
                     .on_click(cx.listener(move |v, _, window, cx| {
                         v.page = pg;
@@ -1682,6 +1732,7 @@ impl Render for PropsView {
         let body: Vec<AnyElement> = match self.page {
             Page::General => self.render_general(&p, cx),
             Page::Details => self.render_details(&p),
+            Page::Exif => self.render_exif(&p),
             Page::Hashes => self.hash.clone().map(|h| vec![card(&p, vec![div().py_2().child(h).into_any_element()])]).unwrap_or_default(),
             Page::Sharing => self.render_sharing(&p, cx),
         };
@@ -1709,7 +1760,8 @@ impl Render for PropsView {
                     .child(header),
             )
             .when(show_tabs, |d| {
-                // the tabs stay put while the page below them scrolls; they span the window edge to edge
+                // the tabs stay put while the page below them scrolls; the band is inset from
+                // the window edges like the workspace's strip
                 d.child(v_flex().flex_shrink_0().pt_2().child(tabs))
             })
             .child(

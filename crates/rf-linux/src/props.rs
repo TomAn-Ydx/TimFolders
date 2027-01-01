@@ -19,6 +19,17 @@ pub fn media_props(path: &Path) -> Vec<(&'static str, String)> {
     out
 }
 
+/// The file's EXIF note as (tag, value) pairs in the order the file holds them (the thumbnail's
+/// copy skipped); empty when the file carries no note. Blocking: off the UI thread.
+pub fn exif_tags(path: &Path) -> Vec<(String, String)> {
+    let Some(raw) = exif_raw(path) else { return Vec::new() };
+    let Ok(ex) = exif::Reader::new().read_raw(raw) else { return Vec::new() };
+    ex.fields()
+        .filter(|f| f.ifd_num != exif::In::THUMBNAIL)
+        .map(|f| (f.tag.to_string(), f.display_value().with_unit(&ex).to_string()))
+        .collect()
+}
+
 /// Decimal degrees of the file's GPS position, negative west and south; `None` when no EXIF
 /// carries a position. The coordinates arrive as the degrees/minutes/seconds string kamadak-exif
 /// renders ("51.5079 deg 30.48 min 28.44 sec N") — its rational accessor is not public — and the
