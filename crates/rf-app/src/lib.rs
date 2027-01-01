@@ -272,8 +272,22 @@ fn is_dir_bounded(p: PathBuf, limit: std::time::Duration) -> Option<bool> {
 /// was created, at the steps before the first window.
 pub(crate) fn start_mark(step: &str) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let ms = rf_linux::process_age_ms();
     if *ON.get_or_init(|| std::env::var_os("RFILES_TRACE_START").is_some()) {
-        eprintln!("start: {step} at {} ms", rf_linux::process_age_ms());
+        eprintln!("start: {step} at {ms} ms");
+    }
+    // The same marks go to a small log beside crash.log: a launch from the desktop has no
+    // stderr to watch, and a launch that felt slow needs its marks read back afterwards.
+    if let Some(dir) = crate::settings::app_dir() {
+        let path = dir.join("startup.log");
+        // keep it small: start over once it passes 64 KB
+        if std::fs::metadata(&path).map(|m| m.len() > 65_536).unwrap_or(false) {
+            let _ = std::fs::write(&path, b"");
+        }
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = writeln!(f, "[{}] {step} at {ms} ms", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+        }
     }
 }
 
