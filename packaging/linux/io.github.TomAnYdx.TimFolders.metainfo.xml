@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.TomAn-Ydx.TimFolders</id>
+  <id>io.github.TomAnYdx.TimFolders</id>
   <name>TimFolders</name>
   <summary>Fast file manager with tabs, dual panes and previews</summary>
   <metadata_license>CC0-1.0</metadata_license>

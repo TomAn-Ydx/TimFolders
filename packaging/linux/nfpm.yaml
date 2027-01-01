@@ -42,8 +42,8 @@ contents:
     dst: /usr/share/xdg-desktop-portal/portals/timfolders.portal
   - src: packaging/linux/org.freedesktop.impl.portal.desktop.timfolders.service
     dst: /usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.timfolders.service
-  - src: packaging/linux/io.github.TomAn-Ydx.TimFolders.metainfo.xml
-    dst: /usr/share/metainfo/io.github.TomAn-Ydx.TimFolders.metainfo.xml
+  - src: packaging/linux/io.github.TomAnYdx.TimFolders.metainfo.xml
+    dst: /usr/share/metainfo/io.github.TomAnYdx.TimFolders.metainfo.xml
   - src: crates/rf-app/assets/timfolders.svg
     dst: /usr/share/icons/hicolor/scalable/apps/timfolders.svg
   - src: crates/rf-app/assets/timfolders.png

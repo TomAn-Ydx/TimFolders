@@ -142,11 +142,11 @@ jobs:
           retry() { for i in 1 2 3; do "$@" && return 0; echo "attempt $i of 3 failed: $*"; [ $i = 3 ] || sleep 15; done; return 1; }
           retry flatpak install -y --noninteractive flathub org.freedesktop.Sdk.Extension.rust-stable//26.08
           flatpak-builder --disable-rofiles-fuse --force-clean \
-            --repo=repo build-flatpak packaging/flatpak/io.github.TomAn-Ydx.TimFolders.yml
+            --repo=repo build-flatpak packaging/flatpak/io.github.TomAnYdx.TimFolders.yml
           mkdir dist
           # installing the bundle fetches the runtime from Flathub
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
-            repo "dist/timfolders-$version.${{ matrix.arch }}.flatpak" io.github.TomAn-Ydx.TimFolders
+            repo "dist/timfolders-$version.${{ matrix.arch }}.flatpak" io.github.TomAnYdx.TimFolders
           ls -l dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

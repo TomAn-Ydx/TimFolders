@@ -28,7 +28,7 @@ pub enum State {
 }
 
 const IFACE: &str = "com.canonical.Unity.LauncherEntry";
-const PATH: &str = "/io/github/TomAn-Ydx/TimFolders/LauncherEntry";
+const PATH: &str = "/io/github/TomAnYdx/TimFolders/LauncherEntry";
 
 /// Shows `state` on TimFolders' launcher icon. Cheap: the signal goes out on a background thread.
 pub fn set(state: State) {

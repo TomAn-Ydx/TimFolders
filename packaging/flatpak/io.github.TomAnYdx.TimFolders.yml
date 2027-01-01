@@ -1,13 +1,13 @@
 # TimFolders as a Flatpak. Build and install from the repository root with:
 #
 #   flatpak-builder --user --install --force-clean build-flatpak \
-#     packaging/flatpak/io.github.TomAn-Ydx.TimFolders.yml
+#     packaging/flatpak/io.github.TomAnYdx.TimFolders.yml
 #
 # A file manager works on the user's own files, apps and settings, so this sandbox is wide
 # open on purpose: the whole host filesystem, and `flatpak-spawn --host` (the
 # org.freedesktop.Flatpak name) to run host apps, terminals and tools (git, ffmpeg, poppler,
 # avif/heif tools, gio, thumbnailers). rf-linux's `sandbox` module does the rest.
-id: io.github.TomAn-Ydx.TimFolders
+id: io.github.TomAnYdx.TimFolders
 runtime: org.freedesktop.Platform
 runtime-version: "26.08"
 sdk: org.freedesktop.Sdk
@@ -64,8 +64,8 @@ modules:
       - install -dm755 /app/bin
       - ln -s /app/lib/timfolders/timfolders /app/bin/timfolders
       - install -Dm644 packaging/linux/timfolders.desktop /app/share/applications/timfolders.desktop
-      - install -Dm644 packaging/linux/io.github.TomAn-Ydx.TimFolders.metainfo.xml
-        /app/share/metainfo/io.github.TomAn-Ydx.TimFolders.metainfo.xml
+      - install -Dm644 packaging/linux/io.github.TomAnYdx.TimFolders.metainfo.xml
+        /app/share/metainfo/io.github.TomAnYdx.TimFolders.metainfo.xml
       - install -Dm644 crates/rf-app/assets/timfolders.svg /app/share/icons/hicolor/scalable/apps/timfolders.svg
       - install -Dm644 crates/rf-app/assets/timfolders.png /app/share/icons/hicolor/256x256/apps/timfolders.png
       - install -Dm644 LICENSE /app/share/licenses/timfolders/LICENSE

@@ -82,8 +82,8 @@ package() {
   install -Dm644 packaging/linux/timfolders.portal "$pkgdir/usr/share/xdg-desktop-portal/portals/timfolders.portal"
   install -Dm644 packaging/linux/org.freedesktop.impl.portal.desktop.timfolders.service \
     "$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.timfolders.service"
-  install -Dm644 packaging/linux/io.github.TomAn-Ydx.TimFolders.metainfo.xml \
-    "$pkgdir/usr/share/metainfo/io.github.TomAn-Ydx.TimFolders.metainfo.xml"
+  install -Dm644 packaging/linux/io.github.TomAnYdx.TimFolders.metainfo.xml \
+    "$pkgdir/usr/share/metainfo/io.github.TomAnYdx.TimFolders.metainfo.xml"
   install -Dm644 crates/rf-app/assets/timfolders.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/timfolders.svg"
   install -Dm644 crates/rf-app/assets/timfolders.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/timfolders.png"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
