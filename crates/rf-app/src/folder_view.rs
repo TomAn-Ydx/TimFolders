@@ -5694,6 +5694,15 @@ impl FolderView {
         let cw = self.col_widths(cx);
         let grouped = self.grouped();
         let row_h = self.row_h();
+        // the row's live area ends at the last column on screen: the Name column and the
+        // shown part of the columns after it (the row's content width is the pane less the
+        // list's and the row's 6 + 4 px paddings). Right of it the list's own background
+        // answers — a click deselects, a drag rubs a selection band — so the empty right
+        // side of a details row is not the row.
+        let avail = (f32::from(self.content_width) - 20.).max(0.);
+        let name_w = cw[14];
+        let used = self.used_width(cx);
+        let live_w = (name_w + used.min((avail - name_w).max(0.))).min(avail);
         let (col_tags, col_git, col_sync) = (vis.tags, vis.git, vis.sync);
         let tree_on = self.tree_on(cx);
         let mut out = Vec::with_capacity(range.len());
@@ -5929,6 +5938,19 @@ impl FolderView {
                     .child(name)
                     .into_any_element(),
             };
+            // the full-width shape: the selection fill and border still span the row, while
+            // only the columns themselves take the pointer (the inner row below)
+            let outer = div()
+                .w_full()
+                .h(row_h)
+                .px(px(4.))
+                .rounded(theme::RADIUS_SM)
+                .relative()
+                .when(selected, |d| d.bg(p.selection).child(theme::selection_pill(&p)))
+                .when(!selected && self.hover_ix == Some(ei), |d| d.bg(p.hover))
+                .when(cursor_outline(is_cursor, selected, self.selected.len(), self.tc_on), |d| {
+                    d.border_1().border_color(p.selection_border)
+                });
             let row = h_flex()
                 .id(("row", vi))
                 // For a screen reader the list is a ListBox and a row a ListBoxOption: the name is the row's label, what it is, its
@@ -5940,18 +5962,11 @@ impl FolderView {
                 .aria_selected(selected)
                 .when(is_cursor, |d| d.aria_active_descendant())
                 .group("rowgrp")
-                .h(row_h)
-                .w_full()
-                .px(px(4.))
-                .rounded(theme::RADIUS_SM)
+                .h_full()
+                .w(px(live_w))
                 .items_center()
                 .text_sm()
                 .relative()
-                .when(selected, |d| d.bg(p.selection).child(theme::selection_pill(&p)))
-                .when(!selected, |d| d.hover(|s| s.bg(p.hover)))
-                .when(cursor_outline(is_cursor, selected, self.selected.len(), self.tc_on), |d| {
-                    d.border_1().border_color(p.selection_border)
-                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| this.on_row_mouse_down(vi, ev, window, cx)),
@@ -6168,7 +6183,7 @@ impl FolderView {
             // the status bar names the hovered file while nothing is selected
             let row = row.on_hover(cx.listener(move |this, on: &bool, _, cx| this.set_hover(ei, *on, cx)));
             let row = self.draggable(row, ei, Look::Row { icon_px: px(16.) }, cx);
-            out.push(row.into_any_element());
+            out.push(outer.child(row).into_any_element());
         }
         out
     }
