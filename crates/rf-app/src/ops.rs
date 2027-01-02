@@ -524,9 +524,32 @@ impl FolderView {
             None => e.name.to_string(),
         };
         let sel_end = if e.is_dir() { name.len() } else { e.stem_len().min(name.len()) };
+        // With the extension shown (and not selected), typing a dot right before it selects
+        // the old extension: the rest of the new name then replaces it instead of being
+        // appended to it ("report.md" stays "report.md", not "report.md.txt").
+        let shown_ext = (!e.is_dir() && !e.ext.is_empty()).then(|| e.name[e.stem_len()..].to_string());
         let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| match ev {
+        let sub = cx.subscribe_in(&input, window, move |this, input, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } | InputEvent::Blur => this.commit_rename(window, cx),
+            InputEvent::Change => {
+                let Some(ext) = &shown_ext else { return };
+                if !cx.global::<crate::settings::Settings>().show_extensions || !this.renaming.as_ref().is_some_and(|(_, i)| i == input) {
+                    return;
+                }
+                let (value, range) = {
+                    let s = input.read(cx);
+                    (s.value().to_string(), s.selected_range())
+                };
+                let Some(start) = value.len().checked_sub(ext.len()) else { return };
+                if value.ends_with(ext.as_str())
+                    && start > 0
+                    && value.as_bytes()[start - 1] == b'.'
+                    && range.start == start
+                    && range.end == start
+                {
+                    input.update(cx, |s, cx| s.set_selected_range(start..value.len(), cx));
+                }
+            }
             _ => {}
         });
         input.update(cx, |s, cx| {
@@ -567,10 +590,7 @@ impl FolderView {
     pub fn commit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((ei, input)) = self.renaming.take() else { return };
         let typed = input.read(cx).value().trim().to_string();
-        let new_name = match self.hidden_extension(ei, cx) {
-            Some(ext) if !typed.is_empty() => format!("{typed}{ext}"),
-            _ => typed,
-        };
+        let new_name = rename_with_hidden_extension(&typed, self.hidden_extension(ei, cx).as_deref());
         let old = self.entry(ei).name.to_string();
         self.set_renaming(None, None);
         // the platform's rule, said up front instead of an error after the fact (Explorer's on
@@ -579,7 +599,10 @@ impl FolderView {
             let title = crate::t!("Rename").to_string();
             let rule = "A file name can't contain \"/\".".to_string();
             let msg = format!("{}\n\n{}", new_name, rule);
-            alert_box(title, msg, window.window_handle(), cx);
+            // the rename box's Enter arrives while the window is updating: a dialog opened
+            // straight from here finds no window to draw in, so wait for this update to end
+            let win = window.window_handle();
+            window.defer(cx, move |_, cx| alert_box(title, msg, win, cx));
             window.focus(&self.focus, cx);
             cx.notify();
             return;
@@ -607,7 +630,7 @@ impl FolderView {
                 let confirm_rx = (warn && !self.entry(ei).is_dir() && ext(&old).is_some() && ext(&old) != ext(&new_name)).then(|| {
                     let title = crate::t!("File name extension").to_string();
                     let msg = crate::t!("If you change a file name extension, the file might become unusable. Are you sure you want to change it?").to_string();
-                    confirm_box(title, msg, window.window_handle(), cx)
+                    confirm_box(title, msg, window, cx)
                 });
                 let win = window.window_handle();
                 let (f2, n2) = (from.clone(), new_name.clone());
@@ -909,6 +932,22 @@ mod tests {
     }
 }
 
+/// The final name for a rename box whose extension may be hidden. With a hidden extension the
+/// box holds only the stem, so the old extension is appended — unless the user typed a name
+/// that already carries an extension ("photo.png" means that name, not "photo.png.jpg").
+pub(crate) fn rename_with_hidden_extension(typed: &str, hidden_ext: Option<&str>) -> String {
+    match hidden_ext {
+        Some(ext) if !typed.is_empty() => {
+            if rf_core::rename::split_ext(typed, false).1.is_empty() {
+                format!("{typed}{ext}")
+            } else {
+                typed.to_string()
+            }
+        }
+        _ => typed.to_string(),
+    }
+}
+
 /// Whether a new file name breaks the platform's rules: Explorer's characters and no trailing
 /// dot on Windows; only "/" on Linux (and never "." or "..").
 pub(crate) fn invalid_file_name(name: &str) -> bool {
@@ -924,9 +963,11 @@ pub(crate) fn alert_box(title: String, msg: String, win: AnyWindowHandle, cx: &m
     });
 }
 
-/// A yes / no question: the shell's on Windows, the app's own dialog (OK / Cancel) in `win`
-/// elsewhere. Closing it without answering is a no.
-fn confirm_box(title: String, msg: String, win: AnyWindowHandle, cx: &mut App) -> oneshot::Receiver<bool> {
+/// A yes / no question: the shell's on Windows, the app's own dialog (OK / Cancel) in `window`
+/// elsewhere. Closing it without answering is a no. The dialog opens after the current window
+/// update ends: a rename box's Enter is handled inside one, and a window opened straight from
+/// there cannot draw (the window update would find the window already in use).
+fn confirm_box(title: String, msg: String, window: &mut Window, cx: &mut App) -> oneshot::Receiver<bool> {
     let (tx, rx) = oneshot::channel::<bool>();
     {
         let tx = std::rc::Rc::new(std::cell::RefCell::new(Some(tx)));
@@ -939,7 +980,7 @@ fn confirm_box(title: String, msg: String, win: AnyWindowHandle, cx: &mut App) -
                 Ok(())
             }
         };
-        let _ = win.update(cx, |_, window, cx| {
+        window.defer(cx, move |window, cx| {
             let buttons = vec![
                 crate::prompt::Button::new(crate::t!("OK"), crate::prompt::Kind::Primary, answer(true)),
                 crate::prompt::Button::new(crate::t!("Cancel"), crate::prompt::Kind::Normal, answer(false)),
@@ -952,7 +993,7 @@ fn confirm_box(title: String, msg: String, win: AnyWindowHandle, cx: &mut App) -
 
 #[cfg(test)]
 mod name_tests {
-    use super::invalid_file_name;
+    use super::{invalid_file_name, rename_with_hidden_extension};
 
     #[test]
     fn file_name_rules() {
@@ -961,6 +1002,20 @@ mod name_tests {
         // legal on Linux
         assert!(!invalid_file_name("notes: 2026?") && !invalid_file_name("dot.") && !invalid_file_name("a\\b"));
         assert!(invalid_file_name(".") && invalid_file_name(".."));
+    }
+
+    #[test]
+    fn rename_with_a_hidden_extension() {
+        // no extension typed: the old one comes back
+        assert_eq!(rename_with_hidden_extension("holiday", Some(".jpg")), "holiday.jpg");
+        // a typed extension is the whole name, not another extension after the hidden one
+        assert_eq!(rename_with_hidden_extension("holiday.png", Some(".jpg")), "holiday.png");
+        assert_eq!(rename_with_hidden_extension("holiday.jpg", Some(".jpg")), "holiday.jpg");
+        // hidden extension absent (shown) or cleared box: the text is used as it is
+        assert_eq!(rename_with_hidden_extension("a.txt", None), "a.txt");
+        assert_eq!(rename_with_hidden_extension("", Some(".jpg")), "");
+        // a leading dot alone is not an extension
+        assert_eq!(rename_with_hidden_extension(".gitignore", Some(".jpg")), ".gitignore.jpg");
     }
 }
 
